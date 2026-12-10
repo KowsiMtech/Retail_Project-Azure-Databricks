@@ -1,0 +1,14 @@
+__pycache__/
+.pytest_cache/
+.databricks/
+.env
+*.log
+.venv/
+venv/
+.ruff_cache/
+.coverage
+htmlcov/
+spark-warehouse/
+metastore_db/
+derby.log
+notebooks/99_testing.pynotebooks/99_testing.ipynb
