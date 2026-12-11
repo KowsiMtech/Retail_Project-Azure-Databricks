@@ -1,6 +1,6 @@
 name: Deploy bundle
-on:
 
+on:
   workflow_dispatch:
     inputs:
       target:
@@ -10,6 +10,12 @@ on:
       batch_id:
         required: true
         default: '1'
+      run_pipeline:
+        description: 'Execute pipeline after deployment'
+        type: boolean
+        required: false
+        default: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -21,26 +27,36 @@ jobs:
       BUNDLE_VAR_cluster_id: ${{ vars.CLUSTER_ID }}
       BUNDLE_VAR_account: ${{ vars.STORAGE_ACCOUNT }}
       BUNDLE_VAR_batch_id: ${{ inputs.batch_id || '1' }}
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - run: pip install -r requirements-dev.txt
+
       - run: ruff check .
+
       - run: python -m pytest -q
+
       - uses: databricks/setup-cli@main
+
       - run: databricks bundle validate -t "$TARGET"
         env:
           TARGET: ${{ inputs.target || 'dev' }}
+
       - run: databricks bundle deploy -t "$TARGET"
         env:
           TARGET: ${{ inputs.target || 'dev' }}
-      - if: github.event_name == 'workflow_dispatch'
+
+      - if: ${{ inputs.run_pipeline }}
         run: databricks bundle run -t "$TARGET" retail_sales_pipeline
         env:
           TARGET: ${{ inputs.target || 'dev' }}
