@@ -30,6 +30,10 @@ def spark(tmp_path_factory):
         .config("spark.sql.shuffle.partitions", "2")
         .config("spark.sql.session.timeZone", "UTC")
         .config("spark.ui.enabled", "false")
+        .config(
+            "spark.jars.repositories",
+            "https://repo.maven.apache.org/maven2",
+        )
     )
 
     session = configure_spark_with_delta_pip(
