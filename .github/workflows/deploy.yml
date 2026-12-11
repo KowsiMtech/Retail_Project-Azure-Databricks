@@ -20,10 +20,12 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: ${{ inputs.target || 'dev' }}
+
     env:
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
       DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
       DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      DATABRICKS_AUTH_TYPE: ${{ vars.DATABRICKS_AUTH_TYPE }}
       BUNDLE_VAR_cluster_id: ${{ vars.CLUSTER_ID }}
       BUNDLE_VAR_account: ${{ vars.STORAGE_ACCOUNT }}
       BUNDLE_VAR_batch_id: ${{ inputs.batch_id || '1' }}
@@ -47,6 +49,9 @@ jobs:
       - run: python -m pytest -q
 
       - uses: databricks/setup-cli@main
+
+      - name: Verify Databricks authentication
+        run: databricks current-user me
 
       - run: databricks bundle validate -t "$TARGET"
         env:
