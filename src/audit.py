@@ -114,6 +114,7 @@ def event(
     (
         spark.createDataFrame(records, schema)
         .write
+        .format("delta")
         .mode("append")
         .saveAsTable(f"{cfg.catalog}.metadata.audit_table")
     )
