@@ -12,8 +12,11 @@ for key, default in [('account','stretailplatformdev001'),('catalog','retail_sal
 cfg = Config(dbutils.widgets.get('account'), dbutils.widgets.get('catalog'), dbutils.widgets.get('scope'))
 run_id = dbutils.widgets.get('run_id')
 spark.conf.set('spark.sql.session.timeZone', 'UTC')
+
 if cfg.catalog == 'retail_sales_dev':
     raise ValueError('Use the isolated incremental retail catalog')
+
+spark.sql(f"USE CATALOG `{cfg.catalog}`")
 
 # COMMAND ----------
 
