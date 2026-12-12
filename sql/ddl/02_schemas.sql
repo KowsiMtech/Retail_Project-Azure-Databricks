@@ -15,13 +15,13 @@ COMMENT 'Raw source data and incremental change events';
 -- Processed data layer
 
 CREATE SCHEMA IF NOT EXISTS retail_sales_v2_dev.processed
-COMMENT 'Validated, cleansed and transformed business data';
+COMMENT 'Validated, cleansed and transformed retail data, including historical dimensions';
 
 
 -- Aggregated data layer
 
 CREATE SCHEMA IF NOT EXISTS retail_sales_v2_dev.aggregated
-COMMENT 'Dimensional models, fact tables and business aggregations';
+COMMENT 'Business aggregations, analytical datasets and reporting views';
 
 
 -- Data quality quarantine
@@ -34,10 +34,3 @@ COMMENT 'Rejected records and data quality validation failures';
 
 CREATE SCHEMA IF NOT EXISTS retail_sales_v2_dev.metadata
 COMMENT 'Pipeline control and execution audit';
-
-
--- Business reporting
-
-CREATE SCHEMA IF NOT EXISTS retail_sales_v2_dev.sales_reporting
-COMMENT 'Business-facing reporting views and analytical datasets';
-

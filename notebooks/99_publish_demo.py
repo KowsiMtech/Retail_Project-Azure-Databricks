@@ -439,5 +439,5 @@ with audited(
 # MAGIC UNION ALL
 # MAGIC
 # MAGIC SELECT 'Silver' AS layer, COUNT(*) AS row_count
-# MAGIC FROM retail_sales_v2_dev.sales_reporting.sales
+# MAGIC FROM retail_sales_v2_dev.processed.sales
 # MAGIC WHERE SaleID = 9010;

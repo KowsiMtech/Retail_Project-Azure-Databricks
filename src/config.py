@@ -20,5 +20,5 @@ class Config:
         return f'abfss://{container}@{self.account}.dfs.core.windows.net/{root}/{suffix}'
 
     def table(self, name):
-        return f'{self.catalog}.sales_reporting.{name}'
+        return f'{self.catalog}.processed.{name}'
 

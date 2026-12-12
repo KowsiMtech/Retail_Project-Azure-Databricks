@@ -444,7 +444,7 @@ display(dbutils.fs.ls(cfg.path("raw", "autoloader/bronze")))
 # MAGIC UNION ALL
 # MAGIC
 # MAGIC SELECT 'Silver' AS layer, COUNT(*) AS row_count
-# MAGIC FROM retail_sales_v2_dev.sales_reporting.sales
+# MAGIC FROM retail_sales_v2_dev.processed.sales
 # MAGIC WHERE SaleID = 9010;
 
 # COMMAND ----------
@@ -463,7 +463,7 @@ display(dbutils.fs.ls(cfg.path("raw", "autoloader/bronze")))
 
 # MAGIC %sql
 # MAGIC SELECT SaleID, CustomerID, ProductID, SaleDate, Quantity
-# MAGIC FROM retail_sales_v2_dev.sales_reporting.sales
+# MAGIC FROM retail_sales_v2_dev.processed.sales
 # MAGIC WHERE SaleDate >= DATE '2026-01-15'
 # MAGIC   AND SaleDate < DATE '2026-02-01'
 # MAGIC   AND (CustomerID = 1 OR ProductID = 1);
@@ -472,14 +472,14 @@ display(dbutils.fs.ls(cfg.path("raw", "autoloader/bronze")))
 
 # MAGIC %sql
 # MAGIC SELECT ProductID, ProductName, Price, UpdatedAt
-# MAGIC FROM retail_sales_v2_dev.sales_reporting.products
+# MAGIC FROM retail_sales_v2_dev.processed.products
 # MAGIC WHERE ProductID = 1;
 
 # COMMAND ----------
 
 # MAGIC %sql
 # MAGIC SELECT *
-# MAGIC FROM retail_sales_v2_dev.sales_reporting.sales
+# MAGIC FROM retail_sales_v2_dev.processed.sales
 # MAGIC WHERE SaleID = 1006;
 
 # COMMAND ----------
@@ -500,7 +500,7 @@ display(dbutils.fs.ls(cfg.path("raw", "autoloader/bronze")))
 
 # MAGIC %sql
 # MAGIC SELECT CustomerID, City, EffectiveFrom, EffectiveTo, IsCurrent
-# MAGIC FROM retail_sales_v2_dev.sales_reporting.customers_history
+# MAGIC FROM retail_sales_v2_dev.processed.customers_history
 # MAGIC WHERE CustomerID = 1
 # MAGIC ORDER BY EffectiveFrom;
 
@@ -508,7 +508,7 @@ display(dbutils.fs.ls(cfg.path("raw", "autoloader/bronze")))
 
 # MAGIC %sql
 # MAGIC SELECT ProductID, Price, EffectiveFrom, EffectiveTo, IsCurrent
-# MAGIC FROM retail_sales_v2_dev.sales_reporting.products_history
+# MAGIC FROM retail_sales_v2_dev.processed.products_history
 # MAGIC WHERE ProductID = 1
 # MAGIC ORDER BY EffectiveFrom;
 
