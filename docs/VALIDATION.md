@@ -1,44 +1,50 @@
-# Validation and execution evidence
+# Validation and Acceptance Criteria
 
-Validation covers schema checks, record reconciliation, dimension history checks, and audit logging across all four pipeline stages.
+## Test Strategy
 
-## Baseline fixture acceptance criteria
+The retail pipeline is validated through automated Python tests, local Delta Lake integration tests and Databricks runtime acceptance tests. Runtime checks cover platform-specific streaming behavior, durable state and business reporting accuracy.
 
-| Dataset | Raw rows | Managed rows | Processed rows per format |
-|---|---:|---:|---:|
-| customers | 20 | 20 | N/A |
-| products | 20 | 20 | N/A |
-| sales | 40 | 40 | N/A |
-| customers_history | N/A | 20 | N/A |
-| products_history | N/A | 20 | N/A |
-| sales_summary | N/A | N/A | 40 |
-| top_customers | N/A | N/A | 3 |
-| top_products | N/A | N/A | 20 |
+## Automated Testing
 
-These are initial fixture acceptance criteria; history counts increase as dimension changes are processed. Review VALIDATED and SUCCEEDED audit events for all four stages using the same run ID.
+| Test area | Coverage |
+| --- | --- |
+| Configuration | Environment-specific paths and table identifiers |
+| Data quality | Payload validation and reconciliation |
+| Incremental processing | Event processing and duplicate handling |
+| Audit | Error classification, sanitization and audit persistence |
+| Integration | Delta Lake audit writes and failure handling |
 
-## SCD acceptance criteria
+```bash
+ruff check .
+python -m pytest -q
+```
 
-- Type 1 retains the latest attributes for each business key.
-- Type 2 retains historical versions with nonoverlapping effective intervals and one current record per key.
-- Unchanged dimension records do not create new versions.
-- Sales MERGE uses SaleID; historical joins use SaleDate.
-- Reconcile the Parquet and Delta exports against the calculated outputs.
+## Runtime Acceptance Matrix
 
-## Execution evidence
+| Scenario | Expected outcome |
+| --- | --- |
+| Initial ingestion | Available source files are persisted in Bronze |
+| Incremental arrival | Newly discovered files are processed using existing checkpoints |
+| No new input | Business outputs and Bronze counts remain unchanged |
+| Duplicate events | Duplicate arrivals do not create duplicate business records |
+| SCD Type 1 | Current state reflects the latest valid event |
+| SCD Type 2 | Historical changes produce valid effective intervals and one current version per key |
+| Late-arriving events | Historical intervals are reconstructed without incorrectly replacing newer current state |
+| Invalid payload | Invalid records are quarantined and excluded from curated business records |
+| Unexpected source fields | Rescued payloads are retained for investigation |
+| Conflicting events | Conflicting same-key, same-timestamp payloads are quarantined |
+| Historical sales enrichment | Customer attributes and product price correspond to the sale date |
+| Pending sales | Unmatched transactions remain traceable for subsequent processing |
+| Transformation failure and retry | Retry uses the existing checkpoint without duplicating persisted business events |
+| Aggregation retry | Published outputs are reconstructed from durable Silver state |
+| Output reconciliation | Delta and Parquet outputs match expected reporting results |
+| Audit verification | Stage and applicable micro-batch execution attempts are traceable |
+| Automated job execution | All four tasks complete under the configured service principal and compute |
 
-Store sanitized workspace screenshots in `docs/screenshots/` using the following naming convention:
+## Release Acceptance
 
-| File | Evidence |
-|---|---|
-| 01_job_run.png | Workflow execution graph |
-| 02_ingestion.png | Raw dataset schema and counts |
-| 03_transformation.png | Managed tables and SCD history |
-| 04_aggregation.png | Sales summary and rankings |
-| 05_validation.png | Reconciliation results |
-| 06_catalog.png | Unity Catalog reporting and metadata tables |
-| 07_storage.png | ADLS raw and processed paths |
-| 08_audit.png | Run-level audit events |
-| 09_tests.png | Unit test output |
+A deployment is accepted when automated checks pass, the bundle validates successfully, the configured execution identity completes the end-to-end job, and runtime reconciliation confirms the expected business results.
 
-Use actual workspace output as execution evidence. Exclude credentials and sensitive configuration values from screenshots. Live execution evidence is pending.
+Runtime evidence should include the job run identifier, execution identity, task outcomes, relevant table counts, historical dimension checks, quarantine results and audit records. Preserve checkpoint state during recovery tests.
+
+The matrix defines expected outcomes; it is not a blanket certification that every scenario has passed in every environment.
