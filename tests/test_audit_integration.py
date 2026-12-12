@@ -60,7 +60,9 @@ def audit_config(spark):
             error_type STRING,
             event_time TIMESTAMP,
             error_code STRING,
-            error_message STRING
+            error_message STRING,
+            micro_batch_id BIGINT,
+            query_id STRING
         )
         USING DELTA
     """)

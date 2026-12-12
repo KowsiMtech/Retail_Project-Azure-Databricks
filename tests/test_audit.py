@@ -39,3 +39,21 @@ def test_original_exception_preserved(audit_failure):
             with stage(Mock(), Mock(), Mock(), 'retail-batch-001', 'transformation'):
                 raise original
     assert caught.value is original
+
+
+def test_micro_batch_audit():
+    from src.audit import micro_batch
+    with patch('src.audit.event') as record:
+        with micro_batch(Mock(), Mock(), 'run', 'sales', 0, 'checkpoint', None):
+            pass
+        assert [c.args[4] for c in record.call_args_list] == ['STARTED', 'SUCCEEDED']
+        assert all(c.kwargs['micro_batch_id'] == 0 and c.kwargs['query_id'] == 'checkpoint' for c in record.call_args_list)
+
+def test_micro_batch_failure():
+    from src.audit import micro_batch
+    with patch('src.audit.event') as record:
+        with pytest.raises(ValueError):
+            with micro_batch(Mock(), Mock(), 'run', 'sales', 7, 'checkpoint', None):
+                raise ValueError('bad payload')
+        assert record.call_args.args[4] == 'FAILED'
+        assert record.call_args.kwargs['micro_batch_id'] == 7

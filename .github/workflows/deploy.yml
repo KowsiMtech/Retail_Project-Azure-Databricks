@@ -7,9 +7,6 @@ on:
         type: choice
         options: [dev, prod]
         required: true
-      batch_id:
-        required: true
-        default: '1'
       run_pipeline:
         description: 'Execute pipeline after deployment'
         type: boolean
@@ -28,7 +25,6 @@ jobs:
       DATABRICKS_AUTH_TYPE: ${{ vars.DATABRICKS_AUTH_TYPE }}
       BUNDLE_VAR_cluster_id: ${{ vars.CLUSTER_ID }}
       BUNDLE_VAR_account: ${{ vars.STORAGE_ACCOUNT }}
-      BUNDLE_VAR_batch_id: ${{ inputs.batch_id || '1' }}
 
     steps:
       - uses: actions/checkout@v4

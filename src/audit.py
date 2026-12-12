@@ -71,7 +71,9 @@ def event(
     count=None,
     error_type="",
     error_code=None,
-    error_message=None
+    error_message=None,
+    micro_batch_id=None,
+    query_id=None
 ):
     """Record pipeline execution events."""
 
@@ -96,7 +98,9 @@ def event(
         error_type,
         datetime.now(timezone.utc),
         error_code,
-        error_message
+        error_message,
+        micro_batch_id,
+        query_id
     )]
 
     schema = """
@@ -108,7 +112,9 @@ def event(
         error_type STRING,
         event_time TIMESTAMP,
         error_code STRING,
-        error_message STRING
+        error_message STRING,
+        micro_batch_id LONG,
+        query_id STRING
     """
 
     (
@@ -120,7 +126,7 @@ def event(
     )
 
 
-def log_failure(spark, cfg, run_id, name, exc, dataset=""):
+def log_failure(spark, cfg, run_id, name, exc, dataset="", micro_batch_id=None, query_id=None, count=None):
     """Capture failure details without masking the original exception."""
 
     try:
@@ -147,7 +153,10 @@ def log_failure(spark, cfg, run_id, name, exc, dataset=""):
             dataset=dataset,
             error_type=error_type,
             error_code=error_code,
-            error_message=error_message
+            error_message=error_message,
+            micro_batch_id=micro_batch_id,
+            query_id=query_id,
+            count=count
         )
 
     except Exception as audit_error:
@@ -188,3 +197,17 @@ def stage(spark, dbutils, cfg, run_id, name):
         )
 
 
+
+
+@contextmanager
+def micro_batch(spark, cfg, run_id, dataset, epoch, query_id, count):
+    """Audit each transformation attempt; retries retain the logical batch identity."""
+    stage_name = "02_transformation_micro_batch"
+    details = dict(dataset=dataset, count=count, micro_batch_id=epoch, query_id=query_id)
+    try:
+        event(spark, cfg, run_id, stage_name, "STARTED", **details)
+        yield
+        event(spark, cfg, run_id, stage_name, "SUCCEEDED", **details)
+    except Exception as exc:
+        log_failure(spark, cfg, run_id, stage_name, exc, **details)
+        raise

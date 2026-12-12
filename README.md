@@ -1,22 +1,31 @@
-# Retail Sales — incremental batch pipeline
+# Retail Sales V2 | Azure Databricks
 
-A standalone Azure Databricks retail data pipeline with isolated catalog and storage paths.
+Scheduled incremental processing using Auto Loader and Delta Structured Streaming with AvailableNow. Existing classic compute, Unity Catalog, ADLS and Asset Bundle are retained. No continuous streaming or serverless compute is required by this design.
 
-## Setup
-1. Reuse existing Unity Catalog external locations (raw, processed, uc-managed). Grant the job identity appropriate file, catalog, schema and table permissions. Execute `sql/ddl/01_catalog.sql`, `sql/ddl/02_schemas.sql`, `sql/ddl/03_audit.sql`, `sql/ddl/04_control.sql` in order. For PROD adapt catalog, account and managed path to the actual environment.
-2. Use a compatible Databricks runtime with Delta and Python 3.11. Configure CLI authentication and `BUNDLE_VAR_cluster_id`. DEV defaults to the existing account; PROD requires `BUNDLE_VAR_account`. UC handles storage access; no Spark OAuth settings are set.
-3. Demo: set `BUNDLE_VAR_demo_mode=true` and `BUNDLE_VAR_batch_id=1`, then `databricks bundle validate -t dev`, `databricks bundle deploy -t dev`, `databricks bundle run -t dev retail_sales_pipeline`. Repeat with batch 2 then 3 (redeploy each time). Batch 3 contains an earlier business timestamp than batch 2. Replay batch 3 to test idempotency. Do not run concurrent jobs or manually edit the feed.
-4. Real feed: publish immutable Delta datasets under `raw/<catalog>/incremental/<batch_id>/<dataset>` for all three datasets, with original business columns plus UTC `UpdatedAt` timestamp and `BatchID` long. Publish only closed, contiguous batches; empty datasets must have schemas. Set demo mode false. No deletes are modeled. Business timestamps must be reliable; same-key same-time conflicts are quarantined, not arbitrarily ranked.
+## Migration (DEV only)
 
-## Design and limitations
-- Batch ID is an arrival watermark, independent of business event time. Only the next batch or last committed batch may run. Watermark advances after validation. Single writer required. The event ledger uses deterministic hashes and insert-only Delta MERGE; current and history tables synchronize affected business keys using Delta MERGE; reports are fully refreshed to reflect historical corrections.
-- Exact duplicates collapse. Invalid typed records are quarantined per batch; same-key/time conflicts are excluded across all batches. Conflicts require upstream correction or governed ledger remediation; no automatic conflict override. Pending facts with missing as-of dimensions are reconsidered every run. Historical sales are joined to dimensions as of SaleDate midnight UTC (source date granularity).
-- SCD1 selects latest valid business event. SCD2 sorts all accepted changes, collapses consecutive unchanged attributes, and uses half-open timestamp intervals. Late dimension changes rebuild history and reports. Facts use latest event per SaleID. Reports exclude unresolved facts, explicitly reconciled against pending sales.
-- Retry-safe final state under immutable inputs, not a multi-table atomic transaction. Consumers may see partial updates until validation succeeds. Audit is append-only and can contain repeated events. Error redaction is best effort; restrict audit access.
-- GitHub Actions CI runs tests; main-branch CD reruns tests, validates and deploys DEV; manual CD can deploy and run a selected batch. Configure environment secrets DATABRICKS_HOST, DATABRICKS_CLIENT_ID, DATABRICKS_CLIENT_SECRET and variables CLUSTER_ID, STORAGE_ACCOUNT. Configure PROD approval in GitHub environment settings. Demo mode is off in CD; publish source batch first. Terraform not included.
+1. Stop all old jobs and prevent concurrent manual runs. Preserve the existing catalog, tables, audit and raw Delta sources. Back up existing reporting tables and record their counts and history before running the new code.
+2. Review the actual deployed source against this package (integrated with the supplied latest V2 repository archive, not a live Git checkout). Copy files into the existing repository, preserving `.git`. Do not deploy PROD.
+3. Confirm external location READ FILES and WRITE FILES, catalog/schema access and CREATE TABLE/MODIFY/SELECT for the executing identity. Existing cluster must support Auto Loader and Unity Catalog. Use directory listing, not managed file events.
+4. Run `00_migrate_sources` once on classic compute with the explicit list of all approved existing source batches. It exports JSON into new immutable landing paths and verifies existing exports on retry. Do not export unapproved failed batches. Existing ledgers remain intact; replay deduplicates by EventID. Verify existing ledger schema and EventID calculation match this package before proceeding. If they differ, stop and reconcile before migration.
+5. Before deploying, inspect the audit schema and apply `sql/migrations/01_micro_batch_audit.sql` once if both columns are absent (add only the missing column if partially migrated). Fresh installations use the updated audit DDL. Deploy DEV only, using the existing deployment identity and cluster. Disable the previous job if it is a separate deployment. Run the four tasks sequentially. Compare reporting counts, SCD history and quarantine against the pre-migration baseline; investigate differences before accepting cutover.
+6. Run again with no new files; Bronze counts and business outputs should remain unchanged. Publish a new immutable demo event using `99_publish_demo`, then run again. Verify new Bronze rows, current state, history, and audit. Never delete checkpoints to force replay.
 
-## Testing
-`pip install -r requirements-dev.txt` then `python -m pytest -q` with Java 17. Local tests cover existing quality/config checks, late history, conflict handling and error extraction. Live Delta/UC integration and GitHub deployment must be verified in your environment. No claim of production certification.
+## Design
 
-## Importing this package
-Extract the ZIP locally. The repository root contains `databricks.yml`, `src/`, and `notebooks/`. Push the extracted files (including `.github`) to the existing project GitHub repository, then clone its URL using a Databricks Git folder. Do not upload this repository ZIP using the Workspace notebook archive importer. Run the scripts in `sql/ddl/` for initial setup.
+Auto Loader reads JSON from `landing/{dataset}` and appends to `raw.{dataset}_bronze`. Separate durable checkpoints under `raw/autoloader` track file ingestion and Delta Bronze consumption. `foreachBatch` validates payloads, quarantines invalid/rescued records and merges events by business hash. Affected keys are reconstructed from the existing event ledger for SCD1 and SCD2. Same-key/time conflicting payloads are quarantined. BatchID is optional legacy provenance, not a processing parameter. The legacy incremental_state is retained for historical reference only. Checkpoints advance independently after their respective writes; final validation does not roll them back. Failed aggregation/validation can be retried from durable transformed state. Multi-table writes are not atomic; single-writer execution and idempotent replay are required. Corrected invalid records must arrive in new immutable files; existing quarantine is retained as history. Conflict correction requires an explicit business resolution policy.
+
+Aggregation remains full recomputation. Native AUTO CDC is not introduced because this design retains the existing classic Jobs and custom business conflict semantics. No claim of end-to-end exactly-once transactions is made.
+
+## Deployment
+
+`databricks bundle validate -t dev --var="cluster_id=1205-232803-31vaiffe"`
+
+`databricks bundle deploy -t dev --var="cluster_id=1205-232803-31vaiffe"`
+
+`databricks bundle run -t dev retail_sales_pipeline --var="cluster_id=1205-232803-31vaiffe"`
+
+GitHub CI runs on push; deployment is manual with optional execution. Keep existing DEV environment secrets and variables. Auto Loader requires Databricks runtime; local pytest cannot exercise cloudFiles. See docs/VALIDATION.md for acceptance checks.
+
+## Micro-batch audit
+Silver foreachBatch attempts log STARTED, SUCCEEDED or FAILED with job run ID, dataset, micro_batch_id and query_id (the stable checkpoint path, not Spark runtime UUID). Row count is null for these events to avoid an extra Spark action. Stage-level events retain null micro-batch fields. Audit rows are attempt history, not an exactly-once ledger. Bronze ingestion uses the native Delta sink and checkpoint; it retains stage-level auditing only.

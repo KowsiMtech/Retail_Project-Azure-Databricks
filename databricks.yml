@@ -1,45 +1,28 @@
 bundle:
   name: retail_sales_pipeline_v2
-
 include:
   - pipeline/*.yml
-
 variables:
   cluster_id:
     description: Existing compatible Databricks cluster ID
-
   account:
     description: ADLS account
-
   catalog:
     description: Isolated retail catalog
-
   scope:
     default: retail-dev-secrets
-
-  batch_id:
-    default: '1'
-
-  demo_mode:
-    default: 'false'
-
 targets:
   dev:
     default: true
     mode: production
-
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
-
     variables:
       account: stretailplatformdev001
       catalog: retail_sales_v2_dev
-
   prod:
     mode: production
-
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
-
     variables:
       catalog: retail_sales_v2_prod
