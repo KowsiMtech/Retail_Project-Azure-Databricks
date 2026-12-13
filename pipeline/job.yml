@@ -3,46 +3,72 @@ resources:
     retail_sales_pipeline:
       name: retail_sales_pipeline_v2
       max_concurrent_runs: 1
+
+      job_clusters:
+        - job_cluster_key: retail_job_compute
+          new_cluster:
+            policy_id: ${var.policy_id}
+            apply_policy_default_values: true
+            spark_version: 17.3.x-scala2.13
+            node_type_id: Standard_D4s_v3
+            driver_node_type_id: Standard_D4s_v3
+            num_workers: 0
+            data_security_mode: USER_ISOLATION
+            runtime_engine: STANDARD
+
+            spark_conf:
+              spark.databricks.cluster.profile: singleNode
+              spark.databricks.sql.initial.catalog.namespace: ${var.catalog}
+
+            custom_tags:
+              ResourceClass: SingleNode
+
+            azure_attributes:
+              availability: ON_DEMAND_AZURE
+
       tasks:
-      - task_key: 01_ingestion
-        existing_cluster_id: ${var.cluster_id}
-        notebook_task:
-          notebook_path: ../notebooks/01_ingestion.py
-          base_parameters:
-            account: ${var.account}
-            catalog: ${var.catalog}
-            scope: ${var.scope}
-            run_id: '{{job.run_id}}'
-      - task_key: 02_transformation
-        existing_cluster_id: ${var.cluster_id}
-        notebook_task:
-          notebook_path: ../notebooks/02_transformation.py
-          base_parameters:
-            account: ${var.account}
-            catalog: ${var.catalog}
-            scope: ${var.scope}
-            run_id: '{{job.run_id}}'
-        depends_on:
         - task_key: 01_ingestion
-      - task_key: 03_aggregation
-        existing_cluster_id: ${var.cluster_id}
-        notebook_task:
-          notebook_path: ../notebooks/03_aggregation.py
-          base_parameters:
-            account: ${var.account}
-            catalog: ${var.catalog}
-            scope: ${var.scope}
-            run_id: '{{job.run_id}}'
-        depends_on:
+          job_cluster_key: retail_job_compute
+          notebook_task:
+            notebook_path: ../notebooks/01_ingestion.py
+            base_parameters:
+              account: ${var.account}
+              catalog: ${var.catalog}
+              scope: ${var.scope}
+              run_id: '{{job.run_id}}'
+
         - task_key: 02_transformation
-      - task_key: 04_validation
-        existing_cluster_id: ${var.cluster_id}
-        notebook_task:
-          notebook_path: ../notebooks/04_validation.py
-          base_parameters:
-            account: ${var.account}
-            catalog: ${var.catalog}
-            scope: ${var.scope}
-            run_id: '{{job.run_id}}'
-        depends_on:
+          job_cluster_key: retail_job_compute
+          notebook_task:
+            notebook_path: ../notebooks/02_transformation.py
+            base_parameters:
+              account: ${var.account}
+              catalog: ${var.catalog}
+              scope: ${var.scope}
+              run_id: '{{job.run_id}}'
+          depends_on:
+            - task_key: 01_ingestion
+
         - task_key: 03_aggregation
+          job_cluster_key: retail_job_compute
+          notebook_task:
+            notebook_path: ../notebooks/03_aggregation.py
+            base_parameters:
+              account: ${var.account}
+              catalog: ${var.catalog}
+              scope: ${var.scope}
+              run_id: '{{job.run_id}}'
+          depends_on:
+            - task_key: 02_transformation
+
+        - task_key: 04_validation
+          job_cluster_key: retail_job_compute
+          notebook_task:
+            notebook_path: ../notebooks/04_validation.py
+            base_parameters:
+              account: ${var.account}
+              catalog: ${var.catalog}
+              scope: ${var.scope}
+              run_id: '{{job.run_id}}'
+          depends_on:
+            - task_key: 03_aggregation

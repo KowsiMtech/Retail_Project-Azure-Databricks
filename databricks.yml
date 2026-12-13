@@ -1,16 +1,22 @@
 bundle:
   name: retail_sales_pipeline_v2
+
 include:
   - pipeline/*.yml
+
 variables:
-  cluster_id:
-    description: Existing compatible Databricks cluster ID
+  policy_id:
+    description: Job compute policy ID
+
   account:
     description: ADLS account
+
   catalog:
     description: Isolated retail catalog
+
   scope:
     default: retail-dev-secrets
+
 targets:
   dev:
     default: true
@@ -20,6 +26,8 @@ targets:
     variables:
       account: stretailplatformdev001
       catalog: retail_sales_v2_dev
+      policy_id: "0008072429956E4A"
+
   prod:
     mode: production
     workspace:

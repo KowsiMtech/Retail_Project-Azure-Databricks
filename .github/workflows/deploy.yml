@@ -23,7 +23,6 @@ jobs:
       DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
       DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
       DATABRICKS_AUTH_TYPE: ${{ vars.DATABRICKS_AUTH_TYPE }}
-      BUNDLE_VAR_cluster_id: ${{ vars.CLUSTER_ID }}
       BUNDLE_VAR_account: ${{ vars.STORAGE_ACCOUNT }}
 
     steps:
