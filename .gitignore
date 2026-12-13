@@ -11,4 +11,7 @@ htmlcov/
 spark-warehouse/
 metastore_db/
 derby.log
-notebooks/99_testing.pynotebooks/99_testing.ipynb
+notebooks/99_testing.py
+notebooks/99_testing.ipynb
+.vs/
+.vscode/

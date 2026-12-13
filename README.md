@@ -1,22 +1,180 @@
-# Retail Sales — incremental batch pipeline
+# Retail Sales Data Engineering | Azure Databricks
 
-A standalone Azure Databricks retail data pipeline with isolated catalog and storage paths.
+An incremental retail analytics pipeline built on Azure Databricks, Apache Spark and Delta Lake. The platform ingests customer, product and sales events from Azure Data Lake Storage Gen2, maintains historical dimensions and publishes curated datasets for retail analytics.
 
-## Setup
-1. Reuse existing Unity Catalog external locations (raw, processed, uc-managed). Grant the job identity appropriate file, catalog, schema and table permissions. Execute `sql/ddl/01_catalog.sql`, `sql/ddl/02_schemas.sql`, `sql/ddl/03_audit.sql`, `sql/ddl/04_control.sql` in order. For PROD adapt catalog, account and managed path to the actual environment.
-2. Use a compatible Databricks runtime with Delta and Python 3.11. Configure CLI authentication and `BUNDLE_VAR_cluster_id`. DEV defaults to the existing account; PROD requires `BUNDLE_VAR_account`. UC handles storage access; no Spark OAuth settings are set.
-3. Demo: set `BUNDLE_VAR_demo_mode=true` and `BUNDLE_VAR_batch_id=1`, then `databricks bundle validate -t dev`, `databricks bundle deploy -t dev`, `databricks bundle run -t dev retail_sales_pipeline`. Repeat with batch 2 then 3 (redeploy each time). Batch 3 contains an earlier business timestamp than batch 2. Replay batch 3 to test idempotency. Do not run concurrent jobs or manually edit the feed.
-4. Real feed: publish immutable Delta datasets under `raw/<catalog>/incremental/<batch_id>/<dataset>` for all three datasets, with original business columns plus UTC `UpdatedAt` timestamp and `BatchID` long. Publish only closed, contiguous batches; empty datasets must have schemas. Set demo mode false. No deletes are modeled. Business timestamps must be reliable; same-key same-time conflicts are quarantined, not arbitrarily ranked.
+The solution combines checkpoint-based ingestion, data quality controls, historical reporting, operational auditing and automated deployment within a Unity Catalog-governed environment.
 
-## Design and limitations
-- Batch ID is an arrival watermark, independent of business event time. Only the next batch or last committed batch may run. Watermark advances after validation. Single writer required. The event ledger uses deterministic hashes and insert-only Delta MERGE; current and history tables synchronize affected business keys using Delta MERGE; reports are fully refreshed to reflect historical corrections.
-- Exact duplicates collapse. Invalid typed records are quarantined per batch; same-key/time conflicts are excluded across all batches. Conflicts require upstream correction or governed ledger remediation; no automatic conflict override. Pending facts with missing as-of dimensions are reconsidered every run. Historical sales are joined to dimensions as of SaleDate midnight UTC (source date granularity).
-- SCD1 selects latest valid business event. SCD2 sorts all accepted changes, collapses consecutive unchanged attributes, and uses half-open timestamp intervals. Late dimension changes rebuild history and reports. Facts use latest event per SaleID. Reports exclude unresolved facts, explicitly reconciled against pending sales.
-- Retry-safe final state under immutable inputs, not a multi-table atomic transaction. Consumers may see partial updates until validation succeeds. Audit is append-only and can contain repeated events. Error redaction is best effort; restrict audit access.
-- GitHub Actions CI runs tests; main-branch CD reruns tests, validates and deploys DEV; manual CD can deploy and run a selected batch. Configure environment secrets DATABRICKS_HOST, DATABRICKS_CLIENT_ID, DATABRICKS_CLIENT_SECRET and variables CLUSTER_ID, STORAGE_ACCOUNT. Configure PROD approval in GitHub environment settings. Demo mode is off in CD; publish source batch first. Terraform not included.
+## Architecture
 
-## Testing
-`pip install -r requirements-dev.txt` then `python -m pytest -q` with Java 17. Local tests cover existing quality/config checks, late history, conflict handling and error extraction. Live Delta/UC integration and GitHub deployment must be verified in your environment. No claim of production certification.
+```mermaid
+flowchart TD
+    A[ADLS Gen2 - JSON landing files] --> B[Auto Loader - AvailableNow]
+    B --> C[Bronze - Delta tables]
+    C --> D[Structured Streaming - foreachBatch]
+    D --> E[Data quality and event deduplication]
+    E --> F[Silver - Current records and SCD2 history]
+    E --> Q[Quarantine]
+    F --> G[Gold - Retail analytics]
+    G --> H[Delta and Parquet outputs]
+    H --> I[Reconciliation and validation]
+    G --> Q
+```
 
-## Importing this package
-Extract the ZIP locally. The repository root contains `databricks.yml`, `src/`, and `notebooks/`. Push the extracted files (including `.github`) to the existing project GitHub repository, then clone its URL using a Databricks Git folder. Do not upload this repository ZIP using the Workspace notebook archive importer. Run the scripts in `sql/ddl/` for initial setup.
+Unity Catalog provides governance across the data layers. Durable checkpoints track ingestion and transformation progress, while centralized audit records capture pipeline execution status.
+
+## Technology Stack
+
+| Component | Technology |
+| --- | --- |
+| Cloud platform | Microsoft Azure |
+| Storage | Azure Data Lake Storage Gen2 |
+| Processing | Azure Databricks, PySpark, Spark SQL |
+| Incremental ingestion | Databricks Auto Loader |
+| Incremental transformation | Spark Structured Streaming |
+| Table format | Delta Lake |
+| Governance | Unity Catalog |
+| Orchestration | Databricks Jobs |
+| Deployment | Databricks Asset Bundles |
+| CI/CD | GitHub Actions |
+| Authentication | OAuth machine-to-machine, service principal |
+| Testing | pytest, Ruff, Delta Lake integration tests |
+
+## Data Model
+
+| Dataset | Business key | Purpose |
+| --- | --- | --- |
+| Customers | CustomerID | Customer attributes and historical changes |
+| Products | ProductID | Product attributes and historical pricing |
+| Sales | SaleID | Retail transactions, quantities and sale dates |
+
+Business event timestamps determine dimension effective periods. Sales are enriched using the customer and product versions effective on the transaction date.
+
+## Pipeline Design
+
+### Bronze — Incremental Ingestion
+
+- Discover new immutable JSON files using Auto Loader.
+- Apply explicit source schemas and rescue unexpected fields.
+- Capture source file metadata and ingestion timestamps.
+- Persist incoming records in append-only Delta tables.
+- Maintain independent, durable checkpoints for each dataset.
+
+### Silver — Transformation and Historical Modeling
+
+- Validate business keys, required attributes, email addresses, prices and quantities.
+- Deduplicate business events using deterministic event identifiers.
+- Persist accepted events in Delta event ledgers.
+- Quarantine invalid payloads, rescued records and conflicting events.
+- Maintain SCD Type 1 current-state tables and SCD Type 2 customer and product history.
+- Reconstruct affected dimension histories for late-arriving events.
+
+### Gold — Retail Analytics
+
+| Dataset | Description |
+| --- | --- |
+| `sales_summary` | Transaction-level sales enriched with historically accurate customer and product attributes |
+| `top_customers` | Top three customers ranked by revenue |
+| `top_products` | Product-level quantity and revenue aggregation |
+
+Gold datasets are recomputed from curated Silver state and published in Delta and Parquet formats. Sales without matching historical dimensions are tracked separately as pending sales.
+
+### Validation
+
+The validation stage reconciles sales coverage, checks fact uniqueness, verifies dimension effective intervals and current-state consistency, and compares published outputs with expected results.
+
+## Incremental Processing and Recovery
+
+The pipeline uses the `AvailableNow` trigger to process available data and terminate after completion. Bronze ingestion and Silver transformation maintain separate checkpoints for each dataset.
+
+Event-level deduplication and deterministic dimension reconstruction support safe retries. Checkpoints are preserved between executions. Aggregation can be rerun from durable Silver state without re-ingesting source files.
+
+Checkpoint progress is maintained independently by each streaming query. Writes across multiple tables are not a single atomic transaction; execution is serialized and recovery relies on idempotent processing rather than an end-to-end exactly-once transaction guarantee.
+
+## Data Quality and Observability
+
+Invalid and rescued records are retained in quarantine for investigation. Corrected records can be submitted as new source events. Conflicting payloads for the same business key and event timestamp require explicit business resolution.
+
+Centralized Delta audit records capture:
+
+- Job run identifier and pipeline stage.
+- Dataset and execution status.
+- Event timestamp and available row counts.
+- Error classification and sanitized error details.
+- Silver micro-batch identifier and checkpoint-based query identifier.
+
+Stage and micro-batch audit records track execution attempts and support failure investigation. Bronze ingestion uses stage-level auditing and native streaming checkpoints.
+
+## Repository Structure
+
+```text
+.
+├── .github/workflows/       # CI and deployment workflows
+├── docs/                    # Validation documentation and evidence
+├── notebooks/
+│   ├── 01_ingestion.py
+│   ├── 02_transformation.py
+│   ├── 03_aggregation.py
+│   └── 04_validation.py
+├── pipeline/job.yml         # Job orchestration
+├── sql/                     # Catalog DDL and monitoring queries
+├── src/
+│   ├── autoloader.py        # Streaming ingestion and transformation
+│   ├── incremental.py       # Event processing and reporting
+│   ├── scd.py               # Current and historical dimensions
+│   ├── quality.py           # Validation and reconciliation
+│   ├── audit.py             # Operational auditing
+│   └── config.py            # Environment configuration
+├── tests/                   # Automated and runtime tests
+├── databricks.yml           # Bundle targets and variables
+├── pyproject.toml           # Project tooling configuration
+└── requirements-dev.txt     # Local development dependencies
+```
+
+## CI/CD and Deployment
+
+Continuous integration runs linting, unit tests and Delta Lake integration tests on pushes and pull requests. The deployment workflow validates and deploys the Databricks bundle, with optional pipeline execution.
+
+The four pipeline tasks execute sequentially: ingestion, transformation, aggregation and validation. The job is configured for a single concurrent run.
+
+### Environment Configuration
+
+| Setting | DEV | PROD |
+| --- | --- | --- |
+| Unity Catalog | `retail_sales_v2_dev` | `retail_sales_v2_prod` |
+| Storage and compute | Environment-specific | Environment-specific |
+| Credentials | GitHub environment secrets | GitHub environment secrets |
+
+Production is a defined deployment target and requires provisioned infrastructure, environment-specific configuration and acceptance validation before use.
+
+### Prerequisites
+
+- Unity Catalog-enabled Azure Databricks workspace and compatible classic compute.
+- ADLS Gen2 storage, external locations and required catalog and schema objects.
+- Deployment identity with appropriate workspace, compute, catalog and storage permissions.
+- Configured GitHub environment secrets and bundle variables.
+
+### Local Quality Checks
+
+```bash
+pip install -r requirements-dev.txt
+ruff check .
+python -m pytest -q
+```
+
+Local integration tests require a compatible Java installation. Auto Loader runtime behavior is validated within Databricks rather than local Spark.
+
+### Bundle Deployment
+
+With authentication and required bundle variables configured:
+
+```bash
+databricks bundle validate -t dev
+databricks bundle deploy -t dev
+databricks bundle run -t dev retail_sales_pipeline
+```
+
+## Testing and Validation
+
+Validation covers incremental ingestion, duplicate handling, historical dimension accuracy, late-arriving events, data quality quarantine, checkpoint-based retries and reporting reconciliation.
+
+See [Validation and Acceptance Criteria](docs/VALIDATION.md) for the runtime verification matrix and release acceptance criteria.

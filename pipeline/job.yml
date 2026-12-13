@@ -13,8 +13,6 @@ resources:
             catalog: ${var.catalog}
             scope: ${var.scope}
             run_id: '{{job.run_id}}'
-            batch_id: ${var.batch_id}
-            demo_mode: ${var.demo_mode}
       - task_key: 02_transformation
         existing_cluster_id: ${var.cluster_id}
         notebook_task:
@@ -24,8 +22,6 @@ resources:
             catalog: ${var.catalog}
             scope: ${var.scope}
             run_id: '{{job.run_id}}'
-            batch_id: ${var.batch_id}
-            demo_mode: ${var.demo_mode}
         depends_on:
         - task_key: 01_ingestion
       - task_key: 03_aggregation
@@ -37,8 +33,6 @@ resources:
             catalog: ${var.catalog}
             scope: ${var.scope}
             run_id: '{{job.run_id}}'
-            batch_id: ${var.batch_id}
-            demo_mode: ${var.demo_mode}
         depends_on:
         - task_key: 02_transformation
       - task_key: 04_validation
@@ -50,7 +44,5 @@ resources:
             catalog: ${var.catalog}
             scope: ${var.scope}
             run_id: '{{job.run_id}}'
-            batch_id: ${var.batch_id}
-            demo_mode: ${var.demo_mode}
         depends_on:
         - task_key: 03_aggregation
