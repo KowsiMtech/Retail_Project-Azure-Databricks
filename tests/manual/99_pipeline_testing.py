@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # Retail V2 - Manual integration evidence and controlled scenarios
 # MAGIC Default `read_only` mode only inspects existing DEV data. For a new scenario select exactly one action and set confirmation to `DEV_WRITE`. Run publishing before ingestion; run failure injection only after ingesting an unprocessed recovery record. Historical demo folders are immutable; do not delete checkpoints or republish existing folders. Existing evidence does not require rerunning.
@@ -607,3 +611,43 @@ display(dbutils.fs.ls(cfg.path("processed", "incremental")))
 # MAGIC SELECT 'customers' AS dataset, COUNT(*) AS rows, COUNT(DISTINCT EventID) AS unique_events FROM retail_sales_v2_dev.raw.customers_events WHERE CustomerID = 9001
 # MAGIC UNION ALL SELECT 'products', COUNT(*), COUNT(DISTINCT EventID) FROM retail_sales_v2_dev.raw.products_events WHERE ProductID = 9001
 # MAGIC UNION ALL SELECT 'sales', COUNT(*), COUNT(DISTINCT EventID) FROM retail_sales_v2_dev.raw.sales_events WHERE SaleID IN (9001,9010);
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC WITH expected AS (
+# MAGIC     SELECT
+# MAGIC         COUNT(*) AS sales_count,
+# MAGIC         ROUND(SUM(ROUND(s.Quantity * p.Price, 2)), 2) AS revenue
+# MAGIC     FROM retail_sales_v2_dev.processed.sales s
+# MAGIC     INNER JOIN retail_sales_v2_dev.processed.products_history p
+# MAGIC         ON s.ProductID = p.ProductID
+# MAGIC         AND s.SaleDate >= p.EffectiveFrom
+# MAGIC         AND (
+# MAGIC             s.SaleDate < p.EffectiveTo
+# MAGIC             OR p.EffectiveTo IS NULL
+# MAGIC         )
+# MAGIC     WHERE s.SaleID BETWEEN 10000 AND 10999
+# MAGIC ),
+# MAGIC actual AS (
+# MAGIC     SELECT
+# MAGIC         COUNT(*) AS sales_count,
+# MAGIC         ROUND(SUM(TotalAmount), 2) AS revenue
+# MAGIC     FROM retail_sales_v2_dev.aggregated.sales_summary
+# MAGIC     WHERE SaleID BETWEEN 10000 AND 10999
+# MAGIC )
+# MAGIC SELECT
+# MAGIC     e.sales_count AS expected_sales,
+# MAGIC     a.sales_count AS actual_sales,
+# MAGIC     e.revenue AS expected_revenue,
+# MAGIC     a.revenue AS actual_revenue,
+# MAGIC     ROUND(a.revenue - e.revenue, 2) AS revenue_difference,
+# MAGIC     CASE
+# MAGIC         WHEN e.sales_count = 1000
+# MAGIC          AND a.sales_count = 1000
+# MAGIC          AND e.revenue = a.revenue
+# MAGIC         THEN 'PASSED'
+# MAGIC         ELSE 'FAILED'
+# MAGIC     END AS validation_status
+# MAGIC FROM expected e
+# MAGIC CROSS JOIN actual a;

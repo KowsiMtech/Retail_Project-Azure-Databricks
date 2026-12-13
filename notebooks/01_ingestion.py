@@ -1,9 +1,4 @@
 # Databricks notebook source
-run_id = dbutils.widgets.get("run_id")
-print(run_id)
-
-# COMMAND ----------
-
 import sys
 from pathlib import Path
 notebook_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
