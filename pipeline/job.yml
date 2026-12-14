@@ -29,46 +29,85 @@ resources:
       tasks:
         - task_key: 01_ingestion
           job_cluster_key: retail_job_compute
-          notebook_task:
-            notebook_path: ../notebooks/01_ingestion.py
-            base_parameters:
-              account: ${var.account}
-              catalog: ${var.catalog}
-              scope: ${var.scope}
-              run_id: '{{job.run_id}}'
+
+          python_wheel_task:
+            package_name: retail_sales_pipeline_v2
+            entry_point: ingestion
+            parameters:
+              - "--account"
+              - "${var.account}"
+              - "--catalog"
+              - "${var.catalog}"
+              - "--scope"
+              - "${var.scope}"
+              - "--run-id"
+              - "{{job.run_id}}"
+
+          libraries:
+            - whl: ../dist/*.whl
 
         - task_key: 02_transformation
           job_cluster_key: retail_job_compute
-          notebook_task:
-            notebook_path: ../notebooks/02_transformation.py
-            base_parameters:
-              account: ${var.account}
-              catalog: ${var.catalog}
-              scope: ${var.scope}
-              run_id: '{{job.run_id}}'
+
           depends_on:
             - task_key: 01_ingestion
 
+          python_wheel_task:
+            package_name: retail_sales_pipeline_v2
+            entry_point: transformation
+            parameters:
+              - "--account"
+              - "${var.account}"
+              - "--catalog"
+              - "${var.catalog}"
+              - "--scope"
+              - "${var.scope}"
+              - "--run-id"
+              - "{{job.run_id}}"
+
+          libraries:
+            - whl: ../dist/*.whl
+
         - task_key: 03_aggregation
           job_cluster_key: retail_job_compute
-          notebook_task:
-            notebook_path: ../notebooks/03_aggregation.py
-            base_parameters:
-              account: ${var.account}
-              catalog: ${var.catalog}
-              scope: ${var.scope}
-              run_id: '{{job.run_id}}'
+
           depends_on:
             - task_key: 02_transformation
 
+          python_wheel_task:
+            package_name: retail_sales_pipeline_v2
+            entry_point: aggregation
+            parameters:
+              - "--account"
+              - "${var.account}"
+              - "--catalog"
+              - "${var.catalog}"
+              - "--scope"
+              - "${var.scope}"
+              - "--run-id"
+              - "{{job.run_id}}"
+
+          libraries:
+            - whl: ../dist/*.whl
+
         - task_key: 04_validation
           job_cluster_key: retail_job_compute
-          notebook_task:
-            notebook_path: ../notebooks/04_validation.py
-            base_parameters:
-              account: ${var.account}
-              catalog: ${var.catalog}
-              scope: ${var.scope}
-              run_id: '{{job.run_id}}'
+
           depends_on:
             - task_key: 03_aggregation
+
+          python_wheel_task:
+            package_name: retail_sales_pipeline_v2
+            entry_point: validation
+            parameters:
+              - "--account"
+              - "${var.account}"
+              - "--catalog"
+              - "${var.catalog}"
+              - "--scope"
+              - "${var.scope}"
+              - "--run-id"
+              - "{{job.run_id}}"
+
+          libraries:
+            - whl: ../dist/*.whl

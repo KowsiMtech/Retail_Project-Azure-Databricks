@@ -1,3 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retail-sales-pipeline-v2"
+version = "2.0.0"
+description = "Incremental retail data engineering pipeline on Azure Databricks"
+requires-python = ">=3.11"
+
+[project.scripts]
+ingestion = "src.entrypoints.ingestion:main"
+transformation = "src.entrypoints.transformation:main"
+aggregation = "src.entrypoints.aggregation:main"
+validation = "src.entrypoints.validation:main"
+database_deployment = "src.entrypoints.database_deployment:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src", "src.*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+src = ["sql/ddl/*.sql", "sql/migrations/*.sql"]
+
 [tool.ruff.lint]
 select = ["E9", "F63", "F7", "F82"]
 

@@ -23,5 +23,12 @@ with audited(spark, cfg, run_id, "03_aggregation"):
     outputs, pending = reports(spark, cfg)
     replace(pending, table(cfg, 'quarantine', 'pending_sales'))
     for name, df in outputs.items():
-        for fmt in ('parquet', 'delta'):
-            df.write.format(fmt).mode('overwrite').save(cfg.path('processed', f'incremental/{name}/{fmt}'))
+        target_table = f'{cfg.catalog}.aggregated.{name}'
+
+        df.write.format('delta').mode('overwrite').saveAsTable(
+            target_table
+        )
+
+        df.write.format('parquet').mode('overwrite').save(
+            cfg.path('processed', f'incremental/{name}/parquet')
+        )
