@@ -1,4 +1,9 @@
-CREATE TABLE IF NOT EXISTS retail_sales_v2_dev.metadata.audit_table (
+-- =====================================================
+-- Project : Retail Data Engineering Platform
+-- Purpose : Initialize pipeline execution audit table
+-- =====================================================
+
+CREATE TABLE IF NOT EXISTS ${catalog}.metadata.audit_table (
     run_id STRING,
     stage STRING,
     status STRING,
@@ -8,7 +13,7 @@ CREATE TABLE IF NOT EXISTS retail_sales_v2_dev.metadata.audit_table (
     event_time TIMESTAMP,
     error_code STRING,
     error_message STRING,
-            micro_batch_id BIGINT,
-            query_id STRING
+    micro_batch_id BIGINT,
+    query_id STRING
 )
 USING DELTA;

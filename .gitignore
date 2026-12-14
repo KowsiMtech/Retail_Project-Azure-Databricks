@@ -15,3 +15,11 @@ notebooks/99_testing.py
 notebooks/99_testing.ipynb
 .vs/
 .vscode/
+
+# Python packaging artifacts
+/build/
+/dist/
+*.egg-info/
+
+# Generated SQL packaging resources
+/src/sql/
