@@ -439,9 +439,17 @@ def register_gold_tables(
     rendered_sql: str,
 ) -> None:
     """Initialize and verify Gold external Delta tables."""
-    execute_sql(spark, rendered_sql)
-    verify_gold_tables(spark, cfg)
+    all_tables_exist = all(
+        spark.catalog.tableExists(
+            f"{cfg.catalog}.aggregated.{name}"
+        )
+        for name in GOLD_TABLES
+    )
 
+    if not all_tables_exist:
+        execute_sql(spark, rendered_sql)
+
+    verify_gold_tables(spark, cfg)
 
 def verify_migration(
     spark,

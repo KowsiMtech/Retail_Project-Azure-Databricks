@@ -7,19 +7,19 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Cache Spark and Delta Lake dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.ivy2/cache
@@ -27,8 +27,50 @@ jobs:
             ~/.m2/repository
           key: ${{ runner.os }}-spark-delta-${{ hashFiles('requirements-dev.txt') }}
 
-      - run: pip install -r requirements-dev.txt
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt build
 
-      - run: ruff check .
+      - name: Lint Python code
+        run: ruff check .
 
-      - run: python -m pytest -q
+      - name: Run unit tests
+        run: python -m pytest -q
+
+      - name: Build Python wheel
+        run: python -m build --wheel
+
+      - name: Install Python wheel
+        run: pip install --no-deps dist/*.whl
+
+      - name: Verify installed entry points
+        working-directory: ${{ runner.temp }}
+        run: |
+          ingestion --help
+          transformation --help
+          aggregation --help
+          validation --help
+          database_deployment --help
+
+      - name: Verify packaged SQL resources
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          wheel = next(Path("dist").glob("*.whl"))
+
+          with ZipFile(wheel) as archive:
+              for directory in ("ddl", "migrations"):
+                  for script in Path("sql", directory).glob("*.sql"):
+                      resource = f"src/{script.as_posix()}"
+
+                      assert resource in archive.namelist(), (
+                          f"Missing SQL resource: {resource}"
+                      )
+
+                      assert archive.read(resource) == script.read_bytes(), (
+                          f"SQL resource mismatch: {resource}"
+                      )
+
+          print("SQL resource integrity validation passed")
+          PY
