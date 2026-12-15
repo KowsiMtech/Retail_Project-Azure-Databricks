@@ -8,7 +8,9 @@ artifacts:
   retail_wheel:
     type: whl
     path: .
-    build: python -m build --wheel
+    build: python -c "pass"
+    files:
+      - source: dist/*.whl
 
 variables:
   policy_id:
@@ -42,4 +44,7 @@ targets:
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
     variables:
+      account: stretailplatformprod001
       catalog: retail_sales_v2_prod
+      policy_id: "0014FFFD8FB7AFD5"
+      scope: ""

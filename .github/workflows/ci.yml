@@ -74,3 +74,12 @@ jobs:
 
           print("SQL resource integrity validation passed")
           PY
+
+      - name: Publish validated wheel artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: retail-v2-wheel-${{ github.sha }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 30
