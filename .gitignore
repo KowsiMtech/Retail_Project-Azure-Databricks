@@ -23,3 +23,6 @@ notebooks/99_testing.ipynb
 
 # Generated SQL packaging resources
 /src/sql/
+
+# Local infrastructure configuration
+/terraform/

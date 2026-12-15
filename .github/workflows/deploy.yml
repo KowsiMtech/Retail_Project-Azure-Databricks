@@ -9,12 +9,21 @@ on:
   workflow_dispatch:
     inputs:
       run_migrations:
-        description: 'Execute database migrations'
+        description: 'Execute DEV database migrations'
         type: boolean
         default: false
 
+      promote_prod:
+        description: 'Promote validated DEV release to PROD'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
 concurrency:
-  group: retail-v2-dev-deployment
+  group: retail-v2-release
   cancel-in-progress: false
 
 jobs:
@@ -28,6 +37,12 @@ jobs:
 
     runs-on: ubuntu-latest
     environment: dev
+
+    outputs:
+      deployed: ${{ steps.changes.outputs.deploy }}
+      ci_run_id: ${{ steps.artifact.outputs.run_id }}
+      wheel_checksum: ${{ steps.wheel.outputs.checksum }}
+      git_commit: ${{ steps.artifact.outputs.git_commit }}
 
     env:
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
@@ -87,14 +102,71 @@ jobs:
           echo "Deploy bundle: $deploy"
           echo "Execute migrations: $migrate"
 
+      - name: Resolve CI artifact source
+        id: artifact
+        if: steps.changes.outputs.deploy == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+
+          if [[ -n "$CI_RUN_ID" ]]; then
+            run_id="$CI_RUN_ID"
+          else
+            run_id=$(gh run list \
+              --workflow ci.yml \
+              --branch main \
+              --commit "$BUNDLE_VAR_git_commit" \
+              --event push \
+              --status success \
+              --limit 1 \
+              --json databaseId \
+              --jq '.[0].databaseId // empty')
+          fi
+
+          if [[ -z "$run_id" ]]; then
+            echo "No successful CI run found for this commit."
+            exit 1
+          fi
+
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "git_commit=$BUNDLE_VAR_git_commit" >> "$GITHUB_OUTPUT"
+
+      - name: Download validated wheel
+        if: steps.changes.outputs.deploy == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: retail-v2-wheel-${{ env.BUNDLE_VAR_git_commit }}
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.artifact.outputs.run_id }}
+
       - uses: actions/setup-python@v6
         if: steps.changes.outputs.deploy == 'true'
         with:
           python-version: '3.11'
 
-      - name: Install build dependencies
+      - name: Verify wheel artifact
+        id: wheel
         if: steps.changes.outputs.deploy == 'true'
-        run: pip install build
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          wheels=(dist/*.whl)
+
+          if [[ "${#wheels[@]}" -ne 1 ]]; then
+            echo "Expected exactly one wheel artifact."
+            exit 1
+          fi
+
+          checksum=$(sha256sum "${wheels[0]}" | awk '{print $1}')
+
+          echo "DEV wheel checksum: $checksum"
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
 
       - uses: databricks/setup-cli@main
         if: steps.changes.outputs.deploy == 'true'
@@ -118,3 +190,95 @@ jobs:
       - name: Execute retail pipeline
         if: steps.changes.outputs.deploy == 'true'
         run: databricks bundle run -t dev retail_sales_pipeline
+
+  deploy_prod:
+    needs: deploy
+
+    if: >-
+      needs.deploy.result == 'success' &&
+      needs.deploy.outputs.deployed == 'true' &&
+      (github.event_name == 'workflow_run' ||
+       inputs.promote_prod == true)
+
+    runs-on: ubuntu-latest
+    environment: prod
+
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      DATABRICKS_AUTH_TYPE: ${{ vars.DATABRICKS_AUTH_TYPE }}
+      BUNDLE_VAR_account: ${{ vars.STORAGE_ACCOUNT }}
+      BUNDLE_VAR_git_commit: ${{ needs.deploy.outputs.git_commit }}
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.deploy.outputs.git_commit }}
+          fetch-depth: 0
+
+      - name: Verify release freshness
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git fetch origin main
+
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+            echo "Release is outdated. Production deployment stopped."
+            exit 1
+          fi
+
+      - name: Download validated wheel
+        uses: actions/download-artifact@v4
+        with:
+          name: retail-v2-wheel-${{ needs.deploy.outputs.git_commit }}
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.deploy.outputs.ci_run_id }}
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Verify artifact consistency
+        shell: bash
+        env:
+          DEV_CHECKSUM: ${{ needs.deploy.outputs.wheel_checksum }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          wheels=(dist/*.whl)
+
+          if [[ "${#wheels[@]}" -ne 1 ]]; then
+            echo "Expected exactly one wheel artifact."
+            exit 1
+          fi
+
+          checksum=$(sha256sum "${wheels[0]}" | awk '{print $1}')
+
+          echo "DEV wheel checksum:  $DEV_CHECKSUM"
+          echo "PROD wheel checksum: $checksum"
+
+          if [[ "$checksum" != "$DEV_CHECKSUM" ]]; then
+            echo "Artifact checksum mismatch."
+            exit 1
+          fi
+
+          echo "Artifact consistency verified."
+
+      - uses: databricks/setup-cli@main
+
+      - name: Verify Databricks authentication
+        run: databricks current-user me
+
+      - name: Validate PROD bundle
+        run: databricks bundle validate -t prod
+
+      - name: Deploy PROD bundle
+        run: databricks bundle deploy -t prod
+
+      - name: Execute PROD database migrations
+        run: databricks bundle run -t prod retail_database_deployment
+
