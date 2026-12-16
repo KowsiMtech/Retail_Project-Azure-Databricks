@@ -84,7 +84,7 @@ jobs:
             migrate="$FORCE_MIGRATIONS"
           else
             if ! git diff --quiet HEAD^ HEAD -- \
-              src/ sql/ pipeline/ databricks.yml pyproject.toml setup.py; then
+              src/ sql/ pipeline/ notebooks/ databricks.yml pyproject.toml setup.py; then
               deploy=true
             fi
 
