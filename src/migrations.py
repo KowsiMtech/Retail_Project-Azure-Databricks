@@ -35,8 +35,17 @@ MIGRATIONS = (
         script_name="migrations/02_register_gold_external_tables.sql",
         phase="pre_pipeline",
     ),
+    Migration(
+        migration_id="003_create_dq_metadata_tables",
+        script_name="migrations/03_create_dq_metadata_tables.sql",
+        phase="pre_pipeline",
+    ),
+    Migration(
+        migration_id="004_seed_dq_rules",
+        script_name="migrations/04_seed_dq_rules.sql",
+        phase="pre_pipeline",
+    ),
 )
-
 
 AUDIT_COLUMNS = {
     "micro_batch_id": "bigint",
@@ -48,6 +57,80 @@ GOLD_TABLES = (
     "top_customers",
     "top_products",
 )
+
+
+DQ_TABLE_SCHEMAS = {
+    "dq_rules": {
+        "rule_id": "string",
+        "rule_version": "int",
+        "dataset_name": "string",
+        "column_name": "string",
+        "rule_type": "string",
+        "operator": "string",
+        "rule_value": "string",
+        "description": "string",
+        "is_active": "boolean",
+        "created_at": "timestamp",
+    },
+    "dq_rule_results": {
+        "result_id": "string",
+        "run_id": "string",
+        "query_id": "string",
+        "micro_batch_id": "bigint",
+        "dataset_name": "string",
+        "rule_id": "string",
+        "rule_version": "int",
+        "evaluated_count": "bigint",
+        "passed_count": "bigint",
+        "failed_count": "bigint",
+        "executed_at": "timestamp",
+    },
+    "dq_batch_rules": {
+        "snapshot_id": "string",
+        "query_id": "string",
+        "micro_batch_id": "bigint",
+        "dataset_name": "string",
+        "rules_json": "string",
+        "rules_checksum": "string",
+        "created_at": "timestamp",
+    },
+}
+
+
+
+DQ_BASELINE_RULES = {'CUS_001': ('customers', 'CustomerID', 'NOT_NULL', None, None),
+ 'CUS_002': ('customers', 'CustomerName', 'NOT_NULL', None, None),
+ 'CUS_003': ('customers', 'City', 'NOT_NULL', None, None),
+ 'CUS_004': ('customers', 'Email', 'NOT_NULL', None, None),
+ 'CUS_005': ('customers', 'RegistrationDate', 'NOT_NULL', None, None),
+ 'CUS_006': ('customers', 'UpdatedAt', 'NOT_NULL', None, None),
+ 'CUS_007': ('customers', 'CustomerID', 'COMPARISON', 'GT', '0'),
+ 'CUS_008': ('customers', 'CustomerName', 'NOT_EMPTY', None, None),
+ 'CUS_009': ('customers', 'City', 'NOT_EMPTY', None, None),
+ 'CUS_010': ('customers', 'Email', 'NOT_EMPTY', None, None),
+ 'CUS_011': ('customers', 'Email', 'REGEX', None, '^[^@ ]+@[^@ ]+\\.[^@ ]+$'),
+ 'PRD_001': ('products', 'ProductID', 'NOT_NULL', None, None),
+ 'PRD_002': ('products', 'ProductName', 'NOT_NULL', None, None),
+ 'PRD_003': ('products', 'Category', 'NOT_NULL', None, None),
+ 'PRD_004': ('products', 'Price', 'NOT_NULL', None, None),
+ 'PRD_005': ('products', 'UpdatedAt', 'NOT_NULL', None, None),
+ 'PRD_006': ('products', 'ProductID', 'COMPARISON', 'GT', '0'),
+ 'PRD_007': ('products', 'ProductName', 'NOT_EMPTY', None, None),
+ 'PRD_008': ('products', 'Category', 'NOT_EMPTY', None, None),
+ 'PRD_009': ('products', 'Price', 'COMPARISON', 'GT', '0'),
+ 'PRD_010': ('products', 'Price', 'NOT_NAN', None, None),
+ 'PRD_011': ('products', 'Price', 'IS_FINITE', None, None),
+ 'SAL_001': ('sales', 'SaleID', 'NOT_NULL', None, None),
+ 'SAL_002': ('sales', 'CustomerID', 'NOT_NULL', None, None),
+ 'SAL_003': ('sales', 'ProductID', 'NOT_NULL', None, None),
+ 'SAL_004': ('sales', 'Quantity', 'NOT_NULL', None, None),
+ 'SAL_005': ('sales', 'SaleDate', 'NOT_NULL', None, None),
+ 'SAL_006': ('sales', 'UpdatedAt', 'NOT_NULL', None, None),
+ 'SAL_007': ('sales', 'SaleID', 'COMPARISON', 'GT', '0'),
+ 'SAL_008': ('sales', 'CustomerID', 'COMPARISON', 'GT', '0'),
+ 'SAL_009': ('sales', 'ProductID', 'COMPARISON', 'GT', '0'),
+ 'SAL_010': ('sales', 'Quantity', 'COMPARISON', 'GT', '0')}
+
 
 SUPPORTED_CATALOGS = {
     "retail_sales_v2_dev",
@@ -451,6 +534,151 @@ def register_gold_tables(
 
     verify_gold_tables(spark, cfg)
 
+
+def verify_dq_tables(spark, cfg: Config) -> None:
+    """Verify DQ metadata table schemas, nullability and storage format."""
+    validate_environment(cfg)
+
+    nullable_columns = {
+        "dq_rules": {"operator", "rule_value"},
+        "dq_rule_results": set(),
+        "dq_batch_rules": set(),
+    }
+
+    for name, expected_schema in DQ_TABLE_SCHEMAS.items():
+        table_name = f"{cfg.catalog}.metadata.{name}"
+
+        if not spark.catalog.tableExists(table_name):
+            raise RuntimeError(
+                f"Missing DQ metadata table: {table_name}"
+            )
+
+        fields = spark.table(table_name).schema.fields
+
+        actual_schema = {
+            field.name: field.dataType.simpleString()
+            for field in fields
+        }
+
+        if actual_schema != expected_schema:
+            raise RuntimeError(
+                f"Incompatible DQ schema for {table_name}: "
+                f"expected {expected_schema}, found {actual_schema}"
+            )
+
+        for field in fields:
+            expected_nullable = field.name in nullable_columns[name]
+
+            if field.nullable != expected_nullable:
+                raise RuntimeError(
+                    f"Incorrect nullability for "
+                    f"{table_name}.{field.name}"
+                )
+
+        detail = spark.sql(
+            f"DESCRIBE DETAIL {table_name}"
+        ).first()
+
+        if detail is None or detail["format"].lower() != "delta":
+            raise RuntimeError(
+                f"Expected Delta table: {table_name}"
+            )
+
+        metadata = spark.catalog.getTable(table_name)
+
+        if metadata.tableType.upper() != "MANAGED":
+            raise RuntimeError(
+                f"Expected managed table: {table_name}"
+            )
+
+        print(f"DQ metadata table verified: {table_name}")
+
+
+def verify_dq_seed_rules(
+    spark,
+    cfg: Config,
+    require_initial_activation: bool = False,
+) -> None:
+    """Verify baseline DQ rule definitions and version integrity."""
+    validate_environment(cfg)
+
+    table_name = f"{cfg.catalog}.metadata.dq_rules"
+    rows = spark.table(table_name).select(
+        "rule_id",
+        "rule_version",
+        "dataset_name",
+        "column_name",
+        "rule_type",
+        "operator",
+        "rule_value",
+        "is_active",
+    ).collect()
+
+    seen_versions = set()
+    active_versions = {}
+    baseline_rules = {}
+
+    for row in rows:
+        rule_id = row.rule_id
+        version = row.rule_version
+
+        if not rule_id or version is None or version < 1:
+            raise RuntimeError(
+                f"Invalid DQ rule identity: {rule_id}, {version}"
+            )
+
+        identity = (rule_id, version)
+
+        if identity in seen_versions:
+            raise RuntimeError(f"Duplicate DQ rule version: {identity}")
+
+        seen_versions.add(identity)
+
+        if row.is_active:
+            if rule_id in active_versions:
+                raise RuntimeError(
+                    f"Multiple active versions for DQ rule: {rule_id}"
+                )
+            active_versions[rule_id] = version
+
+        if version == 1 and rule_id in DQ_BASELINE_RULES:
+            baseline_rules[rule_id] = (
+                row.dataset_name,
+                row.column_name,
+                row.rule_type,
+                row.operator,
+                row.rule_value,
+            )
+
+    missing = set(DQ_BASELINE_RULES) - set(baseline_rules)
+
+    if missing:
+        raise RuntimeError(
+            f"Missing baseline DQ rules: {sorted(missing)}"
+        )
+
+    for rule_id, expected in DQ_BASELINE_RULES.items():
+        actual = baseline_rules[rule_id]
+
+        if actual != expected:
+            raise RuntimeError(
+                f"Baseline DQ rule mismatch for {rule_id}: "
+                f"expected {expected}, found {actual}"
+            )
+
+        if require_initial_activation:
+            if active_versions.get(rule_id) != 1:
+                raise RuntimeError(
+                    f"Initial DQ rule version is not active: {rule_id}"
+                )
+
+    print(
+        f"DQ baseline verified: {len(baseline_rules)} rules, "
+        f"{len(seen_versions)} total rule versions, "
+        f"{len(active_versions)} active rules"
+    )
+
+
 def verify_migration(
     spark,
     cfg: Config,
@@ -462,6 +690,12 @@ def verify_migration(
 
     elif migration.migration_id == "002_register_gold_external_tables":
         verify_gold_tables(spark, cfg)
+
+    elif migration.migration_id == "003_create_dq_metadata_tables":
+        verify_dq_tables(spark, cfg)
+
+    elif migration.migration_id == "004_seed_dq_rules":
+        verify_dq_seed_rules(spark, cfg)
 
     else:
         raise ValueError(
@@ -511,6 +745,16 @@ def apply_migration(
 
         elif migration.migration_id == "002_register_gold_external_tables":
             register_gold_tables(spark, cfg, rendered_sql)
+
+        elif migration.migration_id == "003_create_dq_metadata_tables":
+            execute_sql(spark, rendered_sql)
+            verify_dq_tables(spark, cfg)
+
+        elif migration.migration_id == "004_seed_dq_rules":
+            execute_sql(spark, rendered_sql)
+            verify_dq_seed_rules(
+                spark, cfg, require_initial_activation=True
+            )
 
         else:
             raise ValueError(
