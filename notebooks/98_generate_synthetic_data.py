@@ -430,7 +430,7 @@ for name, df in datasets.items():
 
     (
         df.write
-        .mode("errorifexists")
+        .mode("append")
         .option("ignoreNullFields", "false")
         .json(destination)
     )
@@ -439,8 +439,6 @@ for name, df in datasets.items():
         f"Published {record_counts[name]:,} "
         f"{name} records to {destination}"
     )
-
-# COMMAND ----------
 
 # Publishing summary.
 
