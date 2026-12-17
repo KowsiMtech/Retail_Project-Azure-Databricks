@@ -18,6 +18,11 @@ on:
         type: boolean
         default: false
 
+      run_prod_migrations:
+        description: 'Force PROD database migrations during promotion'
+        type: boolean
+        default: false
+
 permissions:
   contents: read
   actions: read
@@ -279,6 +284,72 @@ jobs:
       - name: Deploy PROD bundle
         run: databricks bundle deploy -t prod
 
+      - name: Detect PROD migration changes
+        id: prod_changes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_MIGRATIONS: ${{ inputs.run_prod_migrations || false }}
+        run: |
+          set -euo pipefail
+
+          migrate=true
+          baseline=""
+
+          if [[ "$FORCE_MIGRATIONS" != "true" ]]; then
+            if gh run download \
+              --name prod-migration-baseline \
+              --dir /tmp/prod-migration-baseline \
+              --repo "$GITHUB_REPOSITORY"; then
+
+              baseline=$(cat /tmp/prod-migration-baseline/commit.txt)
+            fi
+
+            if [[ -n "$baseline" ]] &&
+               git cat-file -e "${baseline}^{commit}" 2>/dev/null &&
+               git merge-base --is-ancestor "$baseline" HEAD; then
+
+              echo "Previous successful migration: $baseline"
+
+              if git diff --quiet "$baseline" HEAD -- \
+                sql/ddl/ \
+                sql/migrations/ \
+                src/migrations.py \
+                src/entrypoints/database_deployment.py \
+                pipeline/database_deployment.yml \
+                databricks.yml \
+                pyproject.toml \
+                setup.py; then
+
+                migrate=false
+              fi
+            else
+              echo "No valid baseline. Migration required."
+            fi
+          else
+            echo "Manual PROD migration requested."
+          fi
+
+          echo "Execute PROD migrations: $migrate"
+          echo "migrate=$migrate" >> "$GITHUB_OUTPUT"
+
       - name: Execute PROD database migrations
+        if: steps.prod_changes.outputs.migrate == 'true'
         run: databricks bundle run -t prod retail_database_deployment
+
+      - name: Record successful migration baseline
+        if: steps.prod_changes.outputs.migrate == 'true'
+        shell: bash
+        run: |
+          mkdir -p /tmp/migration-baseline
+          git rev-parse HEAD > /tmp/migration-baseline/commit.txt
+
+      - name: Upload migration baseline
+        if: steps.prod_changes.outputs.migrate == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-migration-baseline
+          path: /tmp/migration-baseline/commit.txt
+          retention-days: 90
+          overwrite: true
 
