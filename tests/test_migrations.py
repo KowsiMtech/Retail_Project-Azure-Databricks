@@ -1,6 +1,7 @@
 """Unit tests for versioned database deployment utilities."""
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -8,6 +9,8 @@ import pytest
 from src.config import Config
 from src.migrations import (
     BASELINE_SCRIPTS,
+    DQ_BASELINE_RULES,
+    DQ_TABLE_SCHEMAS,
     MIGRATIONS,
     apply_migration,
     calculate_checksum,
@@ -19,9 +22,17 @@ from src.migrations import (
     render_sql,
     split_sql,
     validate_environment,
+    verify_dq_seed_rules,
+    verify_dq_tables,
+    verify_migration,
 )
 
 SQL_ROOT = Path(__file__).resolve().parents[1] / "sql"
+
+
+# =====================================================
+# SQL loading and checksum tests
+# =====================================================
 
 
 def test_load_sql():
@@ -65,6 +76,11 @@ def test_checksum_normalizes_line_endings():
     assert calculate_checksum("SELECT 1;\r\n") == calculate_checksum(
         "SELECT 1;\n"
     )
+
+
+# =====================================================
+# Environment and SQL rendering tests
+# =====================================================
 
 
 def test_dev_sql_rendering():
@@ -111,6 +127,11 @@ def test_reject_unrelated_catalog():
         validate_environment(cfg)
 
 
+# =====================================================
+# Migration registration tests
+# =====================================================
+
+
 def test_baseline_scripts_exist():
     for script in BASELINE_SCRIPTS:
         assert load_sql(SQL_ROOT, script)
@@ -133,11 +154,13 @@ def test_unique_migration_ids():
 def test_pre_pipeline_migrations():
     migrations = migrations_for_phase("pre_pipeline")
 
-    assert len(migrations) == 2
+    assert len(migrations) == 4
 
     assert [m.migration_id for m in migrations] == [
         "001_micro_batch_audit",
         "002_register_gold_external_tables",
+        "003_create_dq_metadata_tables",
+        "004_seed_dq_rules",
     ]
 
 
@@ -145,6 +168,7 @@ def test_post_pipeline_migrations():
     migrations = migrations_for_phase("post_pipeline")
 
     assert len(migrations) == 0
+
 
 def test_invalid_migration_phase():
     with pytest.raises(ValueError, match="Unsupported migration phase"):
@@ -155,6 +179,11 @@ def test_migration_history_table():
     assert migration_history_table(Config()) == (
         "retail_sales_v2_dev.metadata.schema_migrations"
     )
+
+
+# =====================================================
+# SQL parsing and execution tests
+# =====================================================
 
 
 def test_split_baseline_schemas():
@@ -226,6 +255,11 @@ def test_execute_sql_in_order():
     assert statements == ["SELECT 1", "SELECT 2"]
 
 
+# =====================================================
+# Existing audit migration tests
+# =====================================================
+
+
 def test_audit_columns_both_missing():
     assert missing_audit_columns({}) == {
         "micro_batch_id": "bigint",
@@ -262,6 +296,11 @@ def test_audit_columns_incompatible_type():
         missing_audit_columns(
             {"micro_batch_id": "string"}
         )
+
+
+# =====================================================
+# Existing migration lifecycle tests
+# =====================================================
 
 
 def test_applied_migration_is_skipped():
@@ -338,6 +377,656 @@ def test_failed_migration_records_history():
                 Config(),
                 SQL_ROOT,
                 MIGRATIONS[0],
+                "test-commit",
+            )
+
+    start.assert_called_once()
+    finish.assert_called_once()
+
+    assert finish.call_args.args[3] == "FAILED"
+    assert finish.call_args.args[4] == "RuntimeError"
+    assert start.call_args.args[5] == finish.call_args.args[2]
+
+
+# =====================================================
+# DQ migration SQL tests
+# =====================================================
+
+
+def test_dq_metadata_migration_statements():
+    content = load_sql(
+        SQL_ROOT,
+        "migrations/03_create_dq_metadata_tables.sql",
+    )
+
+    rendered = render_sql(content, Config())
+    statements = split_sql(rendered)
+
+    assert len(statements) == 3
+
+    for name in DQ_TABLE_SCHEMAS:
+        assert any(
+            f"retail_sales_v2_dev.metadata.{name}" in statement
+            for statement in statements
+        )
+
+
+def test_dq_metadata_prod_rendering():
+    cfg = Config(
+        account="stretailplatformprod001",
+        catalog="retail_sales_v2_prod",
+        scope="",
+    )
+
+    content = load_sql(
+        SQL_ROOT,
+        "migrations/03_create_dq_metadata_tables.sql",
+    )
+
+    rendered = render_sql(content, cfg)
+
+    for name in DQ_TABLE_SCHEMAS:
+        assert f"retail_sales_v2_prod.metadata.{name}" in rendered
+
+    assert "retail_sales_v2_dev" not in rendered
+    assert "${catalog}" not in rendered
+
+
+def test_dq_seed_migration_is_single_statement():
+    content = load_sql(
+        SQL_ROOT,
+        "migrations/04_seed_dq_rules.sql",
+    )
+
+    rendered = render_sql(content, Config())
+
+    assert len(split_sql(rendered)) == 1
+    assert "MERGE INTO retail_sales_v2_dev.metadata.dq_rules" in rendered
+    assert "WHEN NOT MATCHED THEN INSERT" in rendered
+    assert "WHEN MATCHED THEN UPDATE" not in rendered
+
+
+def test_dq_email_regex_rendering():
+    content = load_sql(
+        SQL_ROOT,
+        "migrations/04_seed_dq_rules.sql",
+    )
+
+    rendered = render_sql(content, Config())
+
+    assert r"^[^@ ]+@[^@ ]+\.[^@ ]+$" in rendered
+    assert "$$" not in rendered
+
+
+def test_dq_baseline_rule_counts():
+    assert len(DQ_BASELINE_RULES) == 32
+
+    counts = {
+        "customers": 0,
+        "products": 0,
+        "sales": 0,
+    }
+
+    for definition in DQ_BASELINE_RULES.values():
+        counts[definition[0]] += 1
+
+    assert counts == {
+        "customers": 11,
+        "products": 11,
+        "sales": 10,
+    }
+
+
+def test_dq_seed_contains_all_baseline_ids():
+    content = load_sql(
+        SQL_ROOT,
+        "migrations/04_seed_dq_rules.sql",
+    )
+
+    for rule_id in DQ_BASELINE_RULES:
+        assert content.count(f"'{rule_id}'") == 1
+
+
+# =====================================================
+# DQ metadata table verification fixtures
+# =====================================================
+
+
+def make_dq_table_mock():
+    spark = Mock()
+    tables = {}
+
+    nullable_columns = {
+        "dq_rules": {"operator", "rule_value"},
+        "dq_rule_results": set(),
+        "dq_batch_rules": set(),
+    }
+
+    for name, schema in DQ_TABLE_SCHEMAS.items():
+        table_name = f"retail_sales_v2_dev.metadata.{name}"
+
+        fields = [
+            SimpleNamespace(
+                name=column,
+                dataType=Mock(
+                    **{"simpleString.return_value": data_type}
+                ),
+                nullable=column in nullable_columns[name],
+            )
+            for column, data_type in schema.items()
+        ]
+
+        tables[table_name] = SimpleNamespace(
+            schema=SimpleNamespace(fields=fields)
+        )
+
+    spark.catalog.tableExists.side_effect = (
+        lambda name: name in tables
+    )
+
+    spark.table.side_effect = lambda name: tables[name]
+
+    spark.sql.return_value.first.return_value = {
+        "format": "delta",
+    }
+
+    spark.catalog.getTable.return_value = SimpleNamespace(
+        tableType="MANAGED"
+    )
+
+    return spark, tables
+
+
+# =====================================================
+# DQ metadata table verification tests
+# =====================================================
+
+
+def test_verify_dq_tables_success():
+    spark, _ = make_dq_table_mock()
+
+    verify_dq_tables(spark, Config())
+
+    assert spark.catalog.tableExists.call_count == 3
+    assert spark.catalog.getTable.call_count == 3
+
+
+def test_verify_dq_tables_missing_table():
+    spark, tables = make_dq_table_mock()
+
+    del tables["retail_sales_v2_dev.metadata.dq_rules"]
+
+    with pytest.raises(RuntimeError, match="Missing DQ metadata table"):
+        verify_dq_tables(spark, Config())
+
+
+def test_verify_dq_tables_missing_column():
+    spark, tables = make_dq_table_mock()
+
+    table = tables["retail_sales_v2_dev.metadata.dq_rules"]
+    table.schema.fields.pop()
+
+    with pytest.raises(RuntimeError, match="Incompatible DQ schema"):
+        verify_dq_tables(spark, Config())
+
+
+def test_verify_dq_tables_incompatible_type():
+    spark, tables = make_dq_table_mock()
+
+    table = tables["retail_sales_v2_dev.metadata.dq_rules"]
+
+    table.schema.fields[0].dataType.simpleString.return_value = "int"
+
+    with pytest.raises(RuntimeError, match="Incompatible DQ schema"):
+        verify_dq_tables(spark, Config())
+
+
+def test_verify_dq_tables_incorrect_nullability():
+    spark, tables = make_dq_table_mock()
+
+    table = tables["retail_sales_v2_dev.metadata.dq_rules"]
+    table.schema.fields[0].nullable = True
+
+    with pytest.raises(RuntimeError, match="Incorrect nullability"):
+        verify_dq_tables(spark, Config())
+
+
+def test_verify_dq_tables_wrong_format():
+    spark, _ = make_dq_table_mock()
+
+    spark.sql.return_value.first.return_value = {
+        "format": "parquet",
+    }
+
+    with pytest.raises(RuntimeError, match="Expected Delta table"):
+        verify_dq_tables(spark, Config())
+
+
+def test_verify_dq_tables_external_table():
+    spark, _ = make_dq_table_mock()
+
+    spark.catalog.getTable.return_value = SimpleNamespace(
+        tableType="EXTERNAL"
+    )
+
+    with pytest.raises(RuntimeError, match="Expected managed table"):
+        verify_dq_tables(spark, Config())
+
+
+def test_verify_dq_tables_reject_unrelated_catalog():
+    spark = Mock()
+
+    with pytest.raises(ValueError, match="Unsupported deployment catalog"):
+        verify_dq_tables(
+            spark,
+            Config(catalog="retail_dev"),
+        )
+
+    spark.table.assert_not_called()
+
+
+# =====================================================
+# DQ seed rule verification fixtures
+# =====================================================
+
+
+def make_baseline_rule_rows():
+    rows = []
+
+    for rule_id, definition in DQ_BASELINE_RULES.items():
+        dataset, column, rule_type, operator, value = definition
+
+        rows.append(
+            SimpleNamespace(
+                rule_id=rule_id,
+                rule_version=1,
+                dataset_name=dataset,
+                column_name=column,
+                rule_type=rule_type,
+                operator=operator,
+                rule_value=value,
+                is_active=True,
+            )
+        )
+
+    return rows
+
+
+def make_dq_seed_mock(rows):
+    spark = Mock()
+
+    spark.table.return_value.select.return_value.collect.return_value = (
+        rows
+    )
+
+    return spark
+
+
+# =====================================================
+# DQ seed rule verification tests
+# =====================================================
+
+
+def test_verify_dq_seed_rules_success():
+    rows = make_baseline_rule_rows()
+    spark = make_dq_seed_mock(rows)
+
+    verify_dq_seed_rules(
+        spark,
+        Config(),
+        require_initial_activation=True,
+    )
+
+    spark.table.assert_called_once_with(
+        "retail_sales_v2_dev.metadata.dq_rules"
+    )
+
+
+def test_verify_dq_seed_rules_missing_rule():
+    rows = make_baseline_rule_rows()
+    rows.pop()
+
+    spark = make_dq_seed_mock(rows)
+
+    with pytest.raises(RuntimeError, match="Missing baseline DQ rules"):
+        verify_dq_seed_rules(spark, Config())
+
+
+def test_verify_dq_seed_rules_empty_table():
+    spark = make_dq_seed_mock([])
+
+    with pytest.raises(RuntimeError, match="Missing baseline DQ rules"):
+        verify_dq_seed_rules(spark, Config())
+
+
+def test_verify_dq_seed_rules_duplicate_version():
+    rows = make_baseline_rule_rows()
+    rows.append(rows[0])
+
+    spark = make_dq_seed_mock(rows)
+
+    with pytest.raises(RuntimeError, match="Duplicate DQ rule version"):
+        verify_dq_seed_rules(spark, Config())
+
+
+def test_verify_dq_seed_rules_invalid_version():
+    rows = make_baseline_rule_rows()
+    rows[0].rule_version = 0
+
+    spark = make_dq_seed_mock(rows)
+
+    with pytest.raises(RuntimeError, match="Invalid DQ rule identity"):
+        verify_dq_seed_rules(spark, Config())
+
+
+def test_verify_dq_seed_rules_invalid_identity():
+    rows = make_baseline_rule_rows()
+    rows[0].rule_id = ""
+
+    spark = make_dq_seed_mock(rows)
+
+    with pytest.raises(RuntimeError, match="Invalid DQ rule identity"):
+        verify_dq_seed_rules(spark, Config())
+
+
+def test_verify_dq_seed_rules_definition_mismatch():
+    rows = make_baseline_rule_rows()
+    rows[0].column_name = "IncorrectColumn"
+
+    spark = make_dq_seed_mock(rows)
+
+    with pytest.raises(RuntimeError, match="Baseline DQ rule mismatch"):
+        verify_dq_seed_rules(spark, Config())
+
+
+def test_verify_dq_seed_rules_operator_mismatch():
+    rows = make_baseline_rule_rows()
+
+    rule = next(
+        row for row in rows
+        if row.rule_id == "PRD_009"
+    )
+
+    rule.operator = "LT"
+
+    spark = make_dq_seed_mock(rows)
+
+    with pytest.raises(RuntimeError, match="Baseline DQ rule mismatch"):
+        verify_dq_seed_rules(spark, Config())
+
+
+def test_verify_dq_seed_rules_value_mismatch():
+    rows = make_baseline_rule_rows()
+
+    rule = next(
+        row for row in rows
+        if row.rule_id == "PRD_009"
+    )
+
+    rule.rule_value = "100"
+
+    spark = make_dq_seed_mock(rows)
+
+    with pytest.raises(RuntimeError, match="Baseline DQ rule mismatch"):
+        verify_dq_seed_rules(spark, Config())
+
+
+def test_verify_dq_seed_rules_multiple_active_versions():
+    rows = make_baseline_rule_rows()
+
+    version_two = SimpleNamespace(**vars(rows[0]))
+    version_two.rule_version = 2
+
+    rows.append(version_two)
+
+    spark = make_dq_seed_mock(rows)
+
+    with pytest.raises(RuntimeError, match="Multiple active versions"):
+        verify_dq_seed_rules(spark, Config())
+
+
+def test_verify_dq_seed_rules_initial_version_inactive():
+    rows = make_baseline_rule_rows()
+    rows[0].is_active = False
+
+    spark = make_dq_seed_mock(rows)
+
+    with pytest.raises(
+        RuntimeError,
+        match="Initial DQ rule version is not active",
+    ):
+        verify_dq_seed_rules(
+            spark,
+            Config(),
+            require_initial_activation=True,
+        )
+
+
+def test_verify_dq_seed_rules_future_version_allowed():
+    rows = make_baseline_rule_rows()
+
+    rows[0].is_active = False
+
+    version_two = SimpleNamespace(**vars(rows[0]))
+    version_two.rule_version = 2
+    version_two.is_active = True
+
+    rows.append(version_two)
+
+    spark = make_dq_seed_mock(rows)
+
+    verify_dq_seed_rules(
+        spark,
+        Config(),
+        require_initial_activation=False,
+    )
+
+
+def test_verify_dq_seed_rules_initial_activation_rejects_version_two():
+    rows = make_baseline_rule_rows()
+
+    rows[0].is_active = False
+
+    version_two = SimpleNamespace(**vars(rows[0]))
+    version_two.rule_version = 2
+    version_two.is_active = True
+
+    rows.append(version_two)
+
+    spark = make_dq_seed_mock(rows)
+
+    with pytest.raises(
+        RuntimeError,
+        match="Initial DQ rule version is not active",
+    ):
+        verify_dq_seed_rules(
+            spark,
+            Config(),
+            require_initial_activation=True,
+        )
+
+
+def test_verify_dq_seed_rules_additional_rule_allowed():
+    rows = make_baseline_rule_rows()
+
+    rows.append(
+        SimpleNamespace(
+            rule_id="CUS_012",
+            rule_version=1,
+            dataset_name="customers",
+            column_name="Email",
+            rule_type="MAX_LENGTH",
+            operator=None,
+            rule_value="254",
+            is_active=True,
+        )
+    )
+
+    spark = make_dq_seed_mock(rows)
+
+    verify_dq_seed_rules(spark, Config())
+
+
+def test_verify_dq_seed_rules_reject_unrelated_catalog():
+    spark = Mock()
+
+    with pytest.raises(ValueError, match="Unsupported deployment catalog"):
+        verify_dq_seed_rules(
+            spark,
+            Config(catalog="retail_dev"),
+        )
+
+    spark.table.assert_not_called()
+
+
+# =====================================================
+# DQ migration execution handler tests
+# =====================================================
+
+
+def test_verify_migration_003_dispatch():
+    spark = Mock()
+    cfg = Config()
+
+    with patch("src.migrations.verify_dq_tables") as verify:
+        verify_migration(spark, cfg, MIGRATIONS[2])
+
+    verify.assert_called_once_with(spark, cfg)
+
+
+def test_verify_migration_004_dispatch():
+    spark = Mock()
+    cfg = Config()
+
+    with patch("src.migrations.verify_dq_seed_rules") as verify:
+        verify_migration(spark, cfg, MIGRATIONS[3])
+
+    verify.assert_called_once_with(spark, cfg)
+
+
+def test_apply_dq_metadata_migration():
+    spark = Mock()
+    cfg = Config()
+
+    with (
+        patch(
+            "src.migrations.migration_is_applied",
+            return_value=False,
+        ),
+        patch("src.migrations.start_attempt") as start,
+        patch("src.migrations.execute_sql") as execute,
+        patch("src.migrations.verify_dq_tables") as verify,
+        patch("src.migrations.finish_attempt") as finish,
+    ):
+        result = apply_migration(
+            spark,
+            cfg,
+            SQL_ROOT,
+            MIGRATIONS[2],
+            "test-commit",
+        )
+
+    assert result == "SUCCEEDED"
+
+    start.assert_called_once()
+    execute.assert_called_once()
+    verify.assert_called_once_with(spark, cfg)
+    finish.assert_called_once()
+
+    assert finish.call_args.args[3] == "SUCCEEDED"
+    assert start.call_args.args[5] == finish.call_args.args[2]
+
+
+def test_apply_dq_seed_migration():
+    spark = Mock()
+    cfg = Config()
+
+    with (
+        patch(
+            "src.migrations.migration_is_applied",
+            return_value=False,
+        ),
+        patch("src.migrations.start_attempt") as start,
+        patch("src.migrations.execute_sql") as execute,
+        patch("src.migrations.verify_dq_seed_rules") as verify,
+        patch("src.migrations.finish_attempt") as finish,
+    ):
+        result = apply_migration(
+            spark,
+            cfg,
+            SQL_ROOT,
+            MIGRATIONS[3],
+            "test-commit",
+        )
+
+    assert result == "SUCCEEDED"
+
+    start.assert_called_once()
+    execute.assert_called_once()
+
+    verify.assert_called_once_with(
+        spark,
+        cfg,
+        require_initial_activation=True,
+    )
+
+    assert finish.call_args.args[3] == "SUCCEEDED"
+    assert start.call_args.args[5] == finish.call_args.args[2]
+
+
+@pytest.mark.parametrize("migration_index", [2, 3])
+def test_applied_dq_migration_is_skipped(migration_index):
+    spark = Mock()
+
+    with (
+        patch(
+            "src.migrations.migration_is_applied",
+            return_value=True,
+        ),
+        patch("src.migrations.verify_migration") as verify,
+        patch("src.migrations.execute_sql") as execute,
+        patch("src.migrations.start_attempt") as start,
+    ):
+        result = apply_migration(
+            spark,
+            Config(),
+            SQL_ROOT,
+            MIGRATIONS[migration_index],
+            "test-commit",
+        )
+
+    assert result == "SKIPPED"
+
+    verify.assert_called_once()
+    execute.assert_not_called()
+    start.assert_not_called()
+
+
+def test_dq_seed_verification_failure_records_history():
+    spark = Mock()
+
+    with (
+        patch(
+            "src.migrations.migration_is_applied",
+            return_value=False,
+        ),
+        patch("src.migrations.start_attempt") as start,
+        patch("src.migrations.execute_sql"),
+        patch(
+            "src.migrations.verify_dq_seed_rules",
+            side_effect=RuntimeError("Invalid baseline rules"),
+        ),
+        patch("src.migrations.finish_attempt") as finish,
+    ):
+        with pytest.raises(
+            RuntimeError,
+            match="Invalid baseline rules",
+        ):
+            apply_migration(
+                spark,
+                Config(),
+                SQL_ROOT,
+                MIGRATIONS[3],
                 "test-commit",
             )
 
