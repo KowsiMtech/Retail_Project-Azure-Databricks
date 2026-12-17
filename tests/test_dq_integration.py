@@ -112,12 +112,25 @@ def metadata_prepare(dataset_name, raw):
 
 
 def assert_same_records(left, right):
+    """Compare small test datasets without complex Spark set operations."""
+    from collections import Counter
+
     assert left.columns == right.columns
     assert left.schema == right.schema
 
-    assert left.exceptAll(right).count() == 0
-    assert right.exceptAll(left).count() == 0
+    def canonical_records(df):
+        return Counter(
+            df.select(
+                F.to_json(
+                    F.struct(*df.columns),
+                    options={"ignoreNullFields": "false"},
+                ).alias("record")
+            )
+            .rdd.map(lambda row: row.record)
+            .collect()
+        )
 
+    assert canonical_records(left) == canonical_records(right)
 
 # =====================================================
 # Test datasets
