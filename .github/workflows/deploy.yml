@@ -68,7 +68,6 @@ jobs:
         shell: bash
         env:
           MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
-          FORCE_MIGRATIONS: ${{ inputs.run_migrations || false }}
         run: |
           set -euo pipefail
 
@@ -77,35 +76,24 @@ jobs:
           if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
             echo "Skipping outdated deployment."
             echo "deploy=false" >> "$GITHUB_OUTPUT"
-            echo "migrate=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           deploy=false
-          migrate=false
 
           if [[ "$MANUAL" == "true" ]]; then
             deploy=true
-            migrate="$FORCE_MIGRATIONS"
           else
             if ! git diff --quiet HEAD^ HEAD -- \
               src/ sql/ pipeline/ notebooks/ databricks.yml pyproject.toml setup.py; then
               deploy=true
             fi
 
-            if ! git diff --quiet HEAD^ HEAD -- \
-              sql/ddl/ sql/migrations/ src/migrations.py \
-              src/entrypoints/database_deployment.py \
-              pipeline/database_deployment.yml; then
-              migrate=true
-            fi
           fi
 
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
-          echo "migrate=$migrate" >> "$GITHUB_OUTPUT"
 
           echo "Deploy bundle: $deploy"
-          echo "Execute migrations: $migrate"
 
       - name: Resolve CI artifact source
         id: artifact
@@ -188,9 +176,78 @@ jobs:
         if: steps.changes.outputs.deploy == 'true'
         run: databricks bundle deploy -t dev
 
-      - name: Execute database migrations
-        if: steps.changes.outputs.migrate == 'true'
+      - name: Detect DEV migration changes
+        id: dev_changes
+        if: steps.changes.outputs.deploy == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_MIGRATIONS: ${{ inputs.run_migrations || false }}
+        run: |
+          set -euo pipefail
+
+          migrate=true
+          baseline=""
+          baseline_dir=$(mktemp -d)
+          trap 'rm -rf "$baseline_dir"' EXIT
+
+          if [[ "$FORCE_MIGRATIONS" != "true" ]]; then
+            if run_id=$(gh api --method GET \
+              "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+              -f name=dev-migration-baseline -F per_page=100 \
+              --paginate --jq '.artifacts[] | select(.expired == false) | [.created_at, .id, .workflow_run.id] | @tsv' \
+              | sort -k1,1r -k2,2nr | awk 'NR == 1 {print $3}'); then
+              if [[ "$run_id" =~ ^[0-9]+$ ]] &&
+                 gh run download "$run_id" \
+                   --name dev-migration-baseline \
+                   --dir "$baseline_dir" \
+                   --repo "$GITHUB_REPOSITORY" &&
+                 [[ -f "$baseline_dir/commit.txt" ]]; then
+                baseline=$(cat "$baseline_dir/commit.txt")
+              fi
+            fi
+
+            if [[ "$baseline" =~ ^[0-9a-f]{40}$ ]] &&
+               git cat-file -e "${baseline}^{commit}" 2>/dev/null &&
+               git merge-base --is-ancestor "$baseline" HEAD; then
+              echo "Previous successful DEV migration: $baseline"
+
+              if [[ -z "$(git log --full-history --format=%H "$baseline..HEAD" -- \
+                sql/ddl/ sql/migrations/ src/migrations.py src/config.py \
+                src/entrypoints/database_deployment.py \
+                pipeline/database_deployment.yml databricks.yml \
+                pyproject.toml setup.py)" ]]; then
+                migrate=false
+              fi
+            else
+              echo "No valid baseline. Migration required."
+            fi
+          else
+            echo "Manual DEV migration requested."
+          fi
+
+          echo "Execute DEV migrations: $migrate"
+          echo "migrate=$migrate" >> "$GITHUB_OUTPUT"
+
+      - name: Execute DEV database migrations
+        if: steps.dev_changes.outputs.migrate == 'true'
         run: databricks bundle run -t dev retail_database_deployment
+
+      - name: Record successful DEV migration baseline
+        if: steps.dev_changes.outputs.migrate == 'true'
+        shell: bash
+        run: |
+          mkdir -p /tmp/dev-migration-baseline
+          git rev-parse HEAD > /tmp/dev-migration-baseline/commit.txt
+
+      - name: Upload DEV migration baseline
+        if: steps.dev_changes.outputs.migrate == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-migration-baseline
+          path: /tmp/dev-migration-baseline/commit.txt
+          retention-days: 90
+          overwrite: true
 
       - name: Execute retail pipeline
         if: steps.changes.outputs.deploy == 'true'
@@ -295,32 +352,35 @@ jobs:
 
           migrate=true
           baseline=""
+          baseline_dir=$(mktemp -d)
+          trap 'rm -rf "$baseline_dir"' EXIT
 
           if [[ "$FORCE_MIGRATIONS" != "true" ]]; then
-            if gh run download \
-              --name prod-migration-baseline \
-              --dir /tmp/prod-migration-baseline \
-              --repo "$GITHUB_REPOSITORY"; then
-
-              baseline=$(cat /tmp/prod-migration-baseline/commit.txt)
+            if run_id=$(gh api --method GET \
+              "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+              -f name=prod-migration-baseline -F per_page=100 \
+              --paginate --jq '.artifacts[] | select(.expired == false) | [.created_at, .id, .workflow_run.id] | @tsv' \
+              | sort -k1,1r -k2,2nr | awk 'NR == 1 {print $3}'); then
+              if [[ "$run_id" =~ ^[0-9]+$ ]] &&
+                 gh run download "$run_id" \
+                   --name prod-migration-baseline \
+                   --dir "$baseline_dir" \
+                   --repo "$GITHUB_REPOSITORY" &&
+                 [[ -f "$baseline_dir/commit.txt" ]]; then
+                baseline=$(cat "$baseline_dir/commit.txt")
+              fi
             fi
 
-            if [[ -n "$baseline" ]] &&
+            if [[ "$baseline" =~ ^[0-9a-f]{40}$ ]] &&
                git cat-file -e "${baseline}^{commit}" 2>/dev/null &&
                git merge-base --is-ancestor "$baseline" HEAD; then
+              echo "Previous successful PROD migration: $baseline"
 
-              echo "Previous successful migration: $baseline"
-
-              if git diff --quiet "$baseline" HEAD -- \
-                sql/ddl/ \
-                sql/migrations/ \
-                src/migrations.py \
+              if [[ -z "$(git log --full-history --format=%H "$baseline..HEAD" -- \
+                sql/ddl/ sql/migrations/ src/migrations.py src/config.py \
                 src/entrypoints/database_deployment.py \
-                pipeline/database_deployment.yml \
-                databricks.yml \
-                pyproject.toml \
-                setup.py; then
-
+                pipeline/database_deployment.yml databricks.yml \
+                pyproject.toml setup.py)" ]]; then
                 migrate=false
               fi
             else
@@ -337,19 +397,19 @@ jobs:
         if: steps.prod_changes.outputs.migrate == 'true'
         run: databricks bundle run -t prod retail_database_deployment
 
-      - name: Record successful migration baseline
+      - name: Record successful PROD migration baseline
         if: steps.prod_changes.outputs.migrate == 'true'
         shell: bash
         run: |
-          mkdir -p /tmp/migration-baseline
-          git rev-parse HEAD > /tmp/migration-baseline/commit.txt
+          mkdir -p /tmp/prod-migration-baseline
+          git rev-parse HEAD > /tmp/prod-migration-baseline/commit.txt
 
-      - name: Upload migration baseline
+      - name: Upload PROD migration baseline
         if: steps.prod_changes.outputs.migrate == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: prod-migration-baseline
-          path: /tmp/migration-baseline/commit.txt
+          path: /tmp/prod-migration-baseline/commit.txt
           retention-days: 90
           overwrite: true
 
