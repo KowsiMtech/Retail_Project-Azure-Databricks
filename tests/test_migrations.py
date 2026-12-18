@@ -25,6 +25,7 @@ from src.migrations import (
     verify_dq_seed_rules,
     verify_dq_tables,
     verify_migration,
+    verify_incremental_gold,
 )
 
 SQL_ROOT = Path(__file__).resolve().parents[1] / "sql"
@@ -154,13 +155,14 @@ def test_unique_migration_ids():
 def test_pre_pipeline_migrations():
     migrations = migrations_for_phase("pre_pipeline")
 
-    assert len(migrations) == 4
+    assert len(migrations) == 5
 
     assert [m.migration_id for m in migrations] == [
         "001_micro_batch_audit",
         "002_register_gold_external_tables",
         "003_create_dq_metadata_tables",
         "004_seed_dq_rules",
+        "005_enable_incremental_gold",
     ]
 
 
@@ -1036,3 +1038,122 @@ def test_dq_seed_verification_failure_records_history():
     assert finish.call_args.args[3] == "FAILED"
     assert finish.call_args.args[4] == "RuntimeError"
     assert start.call_args.args[5] == finish.call_args.args[2]
+
+# Incremental Gold migration tests
+
+
+def make_incremental_gold_mock():
+    spark = Mock()
+    cfg = Config()
+    fields = [
+        SimpleNamespace(name=name, dataType=Mock(
+            **{"simpleString.return_value": dtype}
+        ))
+        for name, dtype in (
+            ("CustomerID", "int"),
+            ("CustomerName", "string"),
+            ("Revenue", "double"),
+        )
+    ]
+    spark.table.return_value.schema.fields = fields
+    spark.catalog.tableExists.return_value = True
+    spark.catalog.getTable.return_value.tableType = "EXTERNAL"
+    detail = {
+        "location": cfg.path("processed", "incremental/customer_revenue/delta"),
+        "format": "delta",
+        "properties": {"delta.enableChangeDataFeed": "true"},
+    }
+    spark.sql.return_value.first.return_value = detail
+    return spark, detail
+
+
+@pytest.mark.parametrize("catalog,account", [
+    ("retail_sales_v2_dev", "stretailplatformdev001"),
+    ("retail_sales_v2_prod", "stretailplatformprod001"),
+])
+def test_incremental_gold_sql(catalog, account):
+    cfg = Config(catalog=catalog, account=account, scope="")
+    rendered = render_sql(load_sql(SQL_ROOT, MIGRATIONS[4].script_name), cfg)
+    statements = split_sql(rendered)
+    assert len(statements) == 2
+    assert f"ALTER TABLE {catalog}.aggregated.sales_summary" in statements[0]
+    assert "delta.enableChangeDataFeed" in statements[0]
+    assert f"{catalog}.aggregated.customer_revenue" in statements[1]
+    assert cfg.path("processed", "incremental/customer_revenue/delta") in statements[1]
+
+
+def test_verify_incremental_gold_success():
+    spark, _ = make_incremental_gold_mock()
+    verify_incremental_gold(spark, Config())
+
+
+def test_verify_incremental_gold_missing_table():
+    spark, _ = make_incremental_gold_mock()
+    spark.catalog.tableExists.return_value = False
+    with pytest.raises(RuntimeError, match="Missing Gold table"):
+        verify_incremental_gold(spark, Config())
+
+
+def test_verify_incremental_gold_wrong_schema():
+    spark, _ = make_incremental_gold_mock()
+    spark.table.return_value.schema.fields.pop()
+    with pytest.raises(RuntimeError, match="Incompatible Gold schema"):
+        verify_incremental_gold(spark, Config())
+
+
+@pytest.mark.parametrize("key,value,message", [
+    ("location", "wrong", "Unexpected storage location"),
+    ("format", "parquet", "Unexpected table format"),
+    ("properties", {}, "Change Data Feed is not enabled"),
+])
+def test_verify_incremental_gold_invalid_detail(key, value, message):
+    spark, detail = make_incremental_gold_mock()
+    detail[key] = value
+    with pytest.raises(RuntimeError, match=message):
+        verify_incremental_gold(spark, Config())
+
+
+def test_verify_incremental_gold_managed_table():
+    spark, _ = make_incremental_gold_mock()
+    spark.catalog.getTable.return_value.tableType = "MANAGED"
+    with pytest.raises(RuntimeError, match="Expected an external table"):
+        verify_incremental_gold(spark, Config())
+
+
+def test_verify_migration_005_dispatch():
+    spark = Mock()
+    cfg = Config()
+    with patch("src.migrations.verify_incremental_gold") as verify:
+        verify_migration(spark, cfg, MIGRATIONS[4])
+    verify.assert_called_once_with(spark, cfg)
+
+
+@pytest.mark.parametrize("applied,fail", [(True, False), (False, False), (False, True)])
+def test_apply_incremental_gold_migration(applied, fail):
+    spark = Mock()
+    cfg = Config()
+    with (
+        patch("src.migrations.migration_is_applied", return_value=applied),
+        patch("src.migrations.start_attempt") as start,
+        patch("src.migrations.execute_sql") as execute,
+        patch("src.migrations.verify_incremental_gold",
+              side_effect=RuntimeError("Invalid Gold") if fail else None) as verify,
+        patch("src.migrations.finish_attempt") as finish,
+    ):
+        if fail:
+            with pytest.raises(RuntimeError, match="Invalid Gold"):
+                apply_migration(spark, cfg, SQL_ROOT, MIGRATIONS[4], "test-commit")
+        else:
+            result = apply_migration(spark, cfg, SQL_ROOT, MIGRATIONS[4], "test-commit")
+            assert result == ("SKIPPED" if applied else "SUCCEEDED")
+    verify.assert_called_once_with(spark, cfg)
+    if applied:
+        start.assert_not_called()
+        execute.assert_not_called()
+        finish.assert_not_called()
+    else:
+        start.assert_called_once()
+        execute.assert_called_once()
+        finish.assert_called_once()
+        assert finish.call_args.args[3] == ("FAILED" if fail else "SUCCEEDED")
+        assert start.call_args.args[5] == finish.call_args.args[2]
