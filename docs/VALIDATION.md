@@ -1,50 +1,47 @@
-# Validation and Acceptance Criteria
+# Validation and acceptance
 
-## Test Strategy
+## Automated checks
 
-The retail pipeline is validated through automated Python tests, local Delta Lake integration tests and Databricks runtime acceptance tests. Runtime checks cover platform-specific streaming behavior, durable state and business reporting accuracy.
+CI runs lint, contract checks, automated tests, wheel build/install and packaged-resource verification. Runtime tests are needed for cloud permissions, native streaming, checkpoint behavior and actual data reconciliation.
 
-## Automated Testing
+## Validation modes
 
-| Test area | Coverage |
-| --- | --- |
-| Configuration | Environment-specific paths and table identifiers |
-| Data quality | Payload validation and reconciliation |
-| Incremental processing | Event processing and duplicate handling |
-| Audit | Error classification, sanitization and audit persistence |
-| Integration | Delta Lake audit writes and failure handling |
+| Mode | Coverage |
+|---|---|
+| Standard (default) | Sales coverage and uniqueness, dimension history/current consistency, reporting keys and top-three consistency |
+| Full (`--validation-mode full`) | Standard plus historical recomputation and reconciliation of pending sales and all four Gold outputs |
+| Parquet (`--validate-parquet`) | Optional comparison of published Parquet snapshots with Delta; only when snapshots have been published |
 
-```bash
-ruff check .
-python -m pytest -q
-```
+Gold synchronization also validates affected records during processing. A separate read-only reconciliation notebook can check post-run reporting totals and integrity; it is not a substitute for all full historical acceptance scenarios.
 
-## Runtime Acceptance Matrix
+## Observed release evidence — 18 December 2026
+
+| Check | Result |
+|---|---|
+| CI and DEV deployment | Succeeded |
+| DEV four-stage pipeline | Succeeded; 24m 45s |
+| DEV standard validation | Succeeded |
+| DEV post-run reconciliation | 15 displayed checks passed, zero violations |
+| DEV migration 005 | Successful retry recorded alongside original failed attempt |
+| DEV Gold checkpoint initialization | Four checkpoint directories observed; sales_summary commit 0 observed |
+| PROD bundle and database migration workflow | Succeeded; 11m 19s |
+| PROD pipeline and post-run reconciliation | Pending runtime evidence |
+
+## Acceptance matrix
+
+These are expected outcomes, not blanket claims of executed tests.
 
 | Scenario | Expected outcome |
-| --- | --- |
-| Initial ingestion | Available source files are persisted in Bronze |
-| Incremental arrival | Newly discovered files are processed using existing checkpoints |
-| No new input | Business outputs and Bronze counts remain unchanged |
-| Duplicate events | Duplicate arrivals do not create duplicate business records |
-| SCD Type 1 | Current state reflects the latest valid event |
-| SCD Type 2 | Historical changes produce valid effective intervals and one current version per key |
-| Late-arriving events | Historical intervals are reconstructed without incorrectly replacing newer current state |
-| Invalid payload | Invalid records are quarantined and excluded from curated business records |
-| Unexpected source fields | Rescued payloads are retained for investigation |
-| Conflicting events | Conflicting same-key, same-timestamp payloads are quarantined |
-| Historical sales enrichment | Customer attributes and product price correspond to the sale date |
-| Pending sales | Unmatched transactions remain traceable for subsequent processing |
-| Transformation failure and retry | Retry uses the existing checkpoint without duplicating persisted business events |
-| Aggregation retry | Published outputs are reconstructed from durable Silver state |
-| Output reconciliation | Delta and Parquet outputs match expected reporting results |
-| Audit verification | Stage and applicable micro-batch execution attempts are traceable |
-| Automated job execution | All four tasks complete under the configured service principal and compute |
+|---|---|
+| Initial and incremental arrival | New records processed using durable state |
+| No new input | Business outputs remain unchanged |
+| Duplicate/conflicting events | No duplicate business rows; conflicts quarantined |
+| Late dimension event | Correct historical intervals and affected sales enrichment |
+| Invalid/rescued input | Quarantined or handled according to quality policy |
+| Missing dimension | Pending sale remains traceable and resolves when matching data arrives |
+| Update/delete | Affected Gold records and obsolete reporting groups synchronized |
+| Retry | Existing checkpoints preserved; no duplicate business results |
+| Full reconciliation | Historical expected outputs match persisted outputs |
+| PROD acceptance | All four tasks succeed and reconciliation passes |
 
-## Release Acceptance
-
-A deployment is accepted when automated checks pass, the bundle validates successfully, the configured execution identity completes the end-to-end job, and runtime reconciliation confirms the expected business results.
-
-Runtime evidence should include the job run identifier, execution identity, task outcomes, relevant table counts, historical dimension checks, quarantine results and audit records. Preserve checkpoint state during recovery tests.
-
-The matrix defines expected outcomes; it is not a blanket certification that every scenario has passed in every environment.
+Retain run identifiers, task outcomes, migration status and reconciliation results. Do not publish unredacted infrastructure or identity screenshots.
