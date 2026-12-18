@@ -1,5 +1,7 @@
 # Retail Sales Data Engineering | Azure Databricks
 
+![Project Status](https://img.shields.io/badge/Status-Completed-brightgreen)
+
 An incremental retail analytics pipeline built on Azure Databricks, Apache Spark and Delta Lake. The platform ingests customer, product and sales events from Azure Data Lake Storage Gen2, maintains historical dimensions and publishes curated datasets for retail analytics.
 
 The solution combines checkpoint-based ingestion, data quality controls, historical reporting, operational auditing and automated deployment within a Unity Catalog-governed environment.
@@ -8,16 +10,62 @@ The solution combines checkpoint-based ingestion, data quality controls, histori
 
 ```mermaid
 flowchart TD
-    A[ADLS Gen2 - JSON landing files] --> B[Auto Loader - AvailableNow]
-    B --> C[Bronze - Delta tables]
-    C --> D[Structured Streaming - foreachBatch]
-    D --> E[Data quality and event deduplication]
-    E --> F[Silver - Current records and SCD2 history]
-    E --> Q[Quarantine]
-    F --> G[Gold - Retail analytics]
-    G --> H[Delta and Parquet outputs]
-    H --> I[Reconciliation and validation]
-    G --> Q
+    A["ADLS Gen2<br/>Customers, Products, Sales"]
+    B["Auto Loader<br/>AvailableNow"]
+    C["Bronze Layer<br/>Raw Delta Tables"]
+    D["Structured Streaming<br/>foreachBatch"]
+    E["Data Quality<br/>Cleansing and Validation"]
+    F["Event Ledger<br/>Accepted Business Events"]
+    Q["Quarantine<br/>Invalid Records"]
+    G["Silver Layer<br/>Current Records - SCD Type 1"]
+    H["Silver Layer<br/>Historical Records - SCD Type 2"]
+    I["Delta Change Data Feed<br/>Affected-Key Identification"]
+    J["Gold Processing<br/>Temporal Joins"]
+    K["Pending Sales<br/>Unresolved Transactions"]
+    L["Sales Summary<br/>Delta Table"]
+    M["Change Data Feed<br/>Incremental Aggregation"]
+    N["Customer Revenue"]
+    O["Top Customers"]
+    P["Top Products"]
+    R["Reconciliation<br/>Business Validation"]
+    S["Reporting-Ready<br/>Delta Tables"]
+    T["Optional Parquet<br/>Publication"]
+
+    A --> B --> C --> D --> E
+    E -->|Valid| F
+    E -->|Invalid| Q
+    F --> G
+    F --> H
+    G --> I
+    H --> I
+    I --> J
+    J -->|Unresolved| K
+    J -->|Resolved| L
+    L --> M
+    M --> N
+    M --> O
+    M --> P
+    L --> R
+    K --> R
+    N --> R
+    O --> R
+    P --> R
+    R --> S
+    S -.-> T
+
+    classDef source fill:#E8F1FC,stroke:#2563EB,color:#172554
+    classDef bronze fill:#F5E6D3,stroke:#A16207,color:#713F12
+    classDef silver fill:#F1F5F9,stroke:#64748B,color:#1E293B
+    classDef gold fill:#FEF3C7,stroke:#D97706,color:#78350F
+    classDef quality fill:#DCFCE7,stroke:#15803D,color:#14532D
+    classDef exception fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D
+
+    class A,B source
+    class C bronze
+    class D,F,G,H,I silver
+    class J,L,M,N,O,P,S,T gold
+    class E,R quality
+    class Q,K exception
 ```
 
 Unity Catalog provides governance across the data layers. Durable checkpoints track ingestion and transformation progress, while centralized audit records capture pipeline execution status.
@@ -106,28 +154,39 @@ Stage and micro-batch audit records track execution attempts and support failure
 
 ## Repository Structure
 
+## Repository Structure
+
 ```text
 .
-├── .github/workflows/       # CI and deployment workflows
-├── docs/                    # Validation documentation and evidence
-├── notebooks/
-│   ├── 01_ingestion.py
-│   ├── 02_transformation.py
-│   ├── 03_aggregation.py
-│   └── 04_validation.py
-├── pipeline/job.yml         # Job orchestration
-├── sql/                     # Catalog DDL and monitoring queries
+├── .github/workflows/       # CI/CD and environment deployments
+├── contracts/               # Versioned data contracts
+├── docs/                    # Architecture, operations and validation
+├── notebooks/               # Pipeline notebooks and test data generation
+├── pipeline/                # Job and database deployment orchestration
+├── sql/
+│   ├── ddl/                 # Database initialization
+│   ├── migrations/          # Versioned database migrations
+│   └── queries/             # Operational monitoring
 ├── src/
-│   ├── autoloader.py        # Streaming ingestion and transformation
-│   ├── incremental.py       # Event processing and reporting
-│   ├── scd.py               # Current and historical dimensions
-│   ├── quality.py           # Validation and reconciliation
+│   ├── entrypoints/         # Application task entry points
 │   ├── audit.py             # Operational auditing
-│   └── config.py            # Environment configuration
-├── tests/                   # Automated and runtime tests
-├── databricks.yml           # Bundle targets and variables
-├── pyproject.toml           # Project tooling configuration
-└── requirements-dev.txt     # Local development dependencies
+│   ├── autoloader.py        # Incremental ingestion and transformation
+│   ├── config.py            # Environment configuration
+│   ├── control.py           # Pipeline control
+│   ├── data_contracts.py    # Data contract validation
+│   ├── data_quality.py      # Metadata-driven data quality
+│   ├── generator.py         # Synthetic retail data generation
+│   ├── gold.py              # Gold reporting and aggregation
+│   ├── incremental.py       # Incremental event and CDF processing
+│   ├── migrations.py        # Database migration framework
+│   ├── quality.py           # Validation and reconciliation
+│   └── scd.py               # Current and historical dimensions
+├── tests/                   # Automated and manual validation
+├── databricks.yml           # Databricks Asset Bundle configuration
+├── pyproject.toml           # Project configuration
+├── setup.py                 # Python packaging
+├── requirements-dev.txt    # Development dependencies
+└── README.md
 ```
 
 ## CI/CD and Deployment
