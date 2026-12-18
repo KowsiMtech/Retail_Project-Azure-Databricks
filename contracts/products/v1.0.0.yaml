@@ -1,0 +1,41 @@
+dataset: products
+version: "1.0.0"
+description: Product master data ingestion contract.
+
+source:
+  format: json
+  schema_evolution_mode: rescue
+
+primary_key:
+  - ProductID
+
+fields:
+  - name: ProductID
+    type: int
+    required: true
+    description: Unique product identifier.
+
+  - name: ProductName
+    type: string
+    required: true
+    description: Product display name.
+
+  - name: Category
+    type: string
+    required: true
+    description: Product category.
+
+  - name: Price
+    type: double
+    required: true
+    description: Product unit price.
+
+  - name: UpdatedAt
+    type: timestamp
+    required: true
+    description: Source event timestamp.
+
+  - name: BatchID
+    type: bigint
+    required: false
+    description: Optional source batch identifier.

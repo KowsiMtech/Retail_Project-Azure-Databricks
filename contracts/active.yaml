@@ -1,0 +1,4 @@
+active_contracts:
+  customers: "1.0.0"
+  products: "1.0.0"
+  sales: "1.0.0"

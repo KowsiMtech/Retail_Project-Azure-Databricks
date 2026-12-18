@@ -1,0 +1,46 @@
+dataset: sales
+version: "1.0.0"
+description: Retail sales transaction ingestion contract.
+
+source:
+  format: json
+  schema_evolution_mode: rescue
+
+primary_key:
+  - SaleID
+
+fields:
+  - name: SaleID
+    type: int
+    required: true
+    description: Unique sales transaction identifier.
+
+  - name: CustomerID
+    type: int
+    required: true
+    description: Customer associated with the sale.
+
+  - name: ProductID
+    type: int
+    required: true
+    description: Product associated with the sale.
+
+  - name: Quantity
+    type: int
+    required: true
+    description: Number of units sold.
+
+  - name: SaleDate
+    type: date
+    required: true
+    description: Sales transaction date.
+
+  - name: UpdatedAt
+    type: timestamp
+    required: true
+    description: Source event timestamp.
+
+  - name: BatchID
+    type: bigint
+    required: false
+    description: Optional source batch identifier.
