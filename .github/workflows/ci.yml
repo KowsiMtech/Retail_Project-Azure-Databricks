@@ -12,6 +12,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v6
         with:
@@ -32,10 +34,28 @@ jobs:
           key: ${{ runner.os }}-spark-delta-${{ hashFiles('requirements-dev.txt') }}
 
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt build
+        run: |
+          pip install -r requirements-dev.txt build
+          pip install -e ".[contracts]"
 
       - name: Lint Python code
         run: ruff check .
+
+      - name: Validate versioned data contracts
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$BASE_REF" || "$BASE_REF" =~ ^0+$ ]]; then
+            echo "No published baseline available"
+            python -m src.data_contracts
+          else
+            git cat-file -e "${BASE_REF}^{commit}"
+
+            python -m src.data_contracts \
+              --base-ref "$BASE_REF"
+          fi
 
       - name: Run unit tests
         run: python -m pytest -q
@@ -44,7 +64,7 @@ jobs:
         run: python -m build --wheel
 
       - name: Install Python wheel
-        run: pip install --no-deps dist/*.whl
+        run: pip install --force-reinstall --no-deps dist/*.whl
 
       - name: Verify installed entry points
         working-directory: ${{ runner.temp }}

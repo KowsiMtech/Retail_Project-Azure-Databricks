@@ -1,0 +1,46 @@
+dataset: customers
+version: "1.0.0"
+description: Customer master data ingestion contract.
+
+source:
+  format: json
+  schema_evolution_mode: rescue
+
+primary_key:
+  - CustomerID
+
+fields:
+  - name: CustomerID
+    type: int
+    required: true
+    description: Unique customer identifier.
+
+  - name: CustomerName
+    type: string
+    required: true
+    description: Customer display name.
+
+  - name: City
+    type: string
+    required: true
+    description: Customer city.
+
+  - name: Email
+    type: string
+    required: true
+    description: Customer email address.
+
+  - name: RegistrationDate
+    type: date
+    required: true
+    description: Customer registration date.
+
+  - name: UpdatedAt
+    type: timestamp
+    required: true
+    description: Source event timestamp.
+
+  - name: BatchID
+    type: bigint
+    required: false
+    description: Optional source batch identifier.
