@@ -8,6 +8,9 @@ version = "2.0.0"
 description = "Incremental retail data engineering pipeline on Azure Databricks"
 requires-python = ">=3.11"
 
+[project.optional-dependencies]
+contracts = ["PyYAML>=6.0.2,<7"]
+
 [project.scripts]
 ingestion = "src.entrypoints.ingestion:main"
 transformation = "src.entrypoints.transformation:main"

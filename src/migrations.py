@@ -45,6 +45,11 @@ MIGRATIONS = (
         script_name="migrations/04_seed_dq_rules.sql",
         phase="pre_pipeline",
     ),
+    Migration(
+        migration_id="005_enable_incremental_gold",
+        script_name="migrations/05_enable_incremental_gold.sql",
+        phase="pre_pipeline",
+    ),
 )
 
 AUDIT_COLUMNS = {
@@ -679,6 +684,41 @@ def verify_dq_seed_rules(
     )
 
 
+def verify_incremental_gold(spark, cfg: Config) -> None:
+    """Verify incremental Gold migration postconditions."""
+    validate_environment(cfg)
+    name = f"{cfg.catalog}.aggregated.customer_revenue"
+    if not spark.catalog.tableExists(name):
+        raise RuntimeError(f"Missing Gold table: {name}")
+
+    verify_gold_location(spark, cfg, "customer_revenue")
+    expected = {
+        "CustomerID": "int",
+        "CustomerName": "string",
+        "Revenue": "double",
+    }
+    actual = {
+        field.name: field.dataType.simpleString()
+        for field in spark.table(name).schema.fields
+    }
+    if actual != expected:
+        raise RuntimeError(
+            f"Incompatible Gold schema for {name}: "
+            f"expected {expected}, found {actual}"
+        )
+
+    summary = f"{cfg.catalog}.aggregated.sales_summary"
+    detail = spark.sql(f"DESCRIBE DETAIL {summary}").first()
+    if detail is None:
+        raise RuntimeError(f"Missing table metadata: {summary}")
+    properties = detail["properties"] or {}
+    enabled = properties.get("delta.enableChangeDataFeed", "false")
+    if str(enabled).lower() != "true":
+        raise RuntimeError(f"Change Data Feed is not enabled: {summary}")
+
+    print(f"Incremental Gold verified: {name}, {summary}")
+
+
 def verify_migration(
     spark,
     cfg: Config,
@@ -696,6 +736,9 @@ def verify_migration(
 
     elif migration.migration_id == "004_seed_dq_rules":
         verify_dq_seed_rules(spark, cfg)
+
+    elif migration.migration_id == "005_enable_incremental_gold":
+        verify_incremental_gold(spark, cfg)
 
     else:
         raise ValueError(
@@ -755,6 +798,10 @@ def apply_migration(
             verify_dq_seed_rules(
                 spark, cfg, require_initial_activation=True
             )
+
+        elif migration.migration_id == "005_enable_incremental_gold":
+            execute_sql(spark, rendered_sql)
+            verify_incremental_gold(spark, cfg)
 
         else:
             raise ValueError(
