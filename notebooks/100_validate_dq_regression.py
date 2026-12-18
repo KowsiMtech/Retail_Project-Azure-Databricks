@@ -26,6 +26,7 @@ TEST_CASES = {
         "failures": {
             "CUS_003": 1,
             "CUS_008": 1,
+            "CUS_009": 1,
             "CUS_011": 1,
         },
     },
@@ -94,7 +95,6 @@ def test_records(df, case):
             case["start_id"] + 3,
         )
     )
-
 
 # COMMAND ----------
 
