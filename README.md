@@ -8,20 +8,62 @@ An incremental retail analytics platform that ingests customer, product and sale
 
 ```mermaid
 flowchart TD
- A[ADLS Gen2 JSON landing] --> B[Auto Loader AvailableNow]
- B --> C[Bronze Delta]
- C --> D[Structured Streaming foreachBatch]
- D --> E[Validation and event deduplication]
- E --> Q[Quarantine]
- E --> S[Silver current state and SCD2 history]
- S -->|Delta CDF| G[Gold sales summary]
- S -->|Unmatched sales| P[Pending sales]
- G -->|Delta CDF| R[Customer revenue and product metrics]
- R --> T[Global top 3 customers]
- G --> V[Validation and reconciliation]
- R --> V
- T --> V
- G -. Optional .-> X[Parquet snapshots]
+    A["ADLS Gen2<br/>Customers, Products, Sales"]
+    B["Auto Loader<br/>AvailableNow"]
+    C["Bronze Layer<br/>Raw Delta Tables"]
+    D["Structured Streaming<br/>foreachBatch"]
+    E["Data Quality<br/>Cleansing and Validation"]
+    F["Event Ledger<br/>Accepted Business Events"]
+    Q["Quarantine<br/>Invalid Records"]
+    G["Silver Layer<br/>Current Records - SCD Type 1"]
+    H["Silver Layer<br/>Historical Records - SCD Type 2"]
+    I["Delta Change Data Feed<br/>Affected-Key Identification"]
+    J["Gold Processing<br/>Temporal Joins"]
+    K["Pending Sales<br/>Unresolved Transactions"]
+    L["Sales Summary<br/>Delta Table"]
+    M["Change Data Feed<br/>Incremental Aggregation"]
+    N["Customer Revenue"]
+    O["Top Customers"]
+    P["Top Products"]
+    R["Reconciliation<br/>Business Validation"]
+    S["Reporting-Ready<br/>Delta Tables"]
+    T["Optional Parquet<br/>Publication"]
+
+    A --> B --> C --> D --> E
+    E -->|Valid| F
+    E -->|Invalid| Q
+    F --> G
+    F --> H
+    G --> I
+    H --> I
+    I --> J
+    J -->|Unresolved| K
+    J -->|Resolved| L
+    L --> M
+    M --> N
+    M --> O
+    M --> P
+    L --> R
+    K --> R
+    N --> R
+    O --> R
+    P --> R
+    R --> S
+    S -.-> T
+
+    classDef source fill:#E8F1FC,stroke:#2563EB,color:#172554
+    classDef bronze fill:#F5E6D3,stroke:#A16207,color:#713F12
+    classDef silver fill:#F1F5F9,stroke:#64748B,color:#1E293B
+    classDef gold fill:#FEF3C7,stroke:#D97706,color:#78350F
+    classDef quality fill:#DCFCE7,stroke:#15803D,color:#14532D
+    classDef exception fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D
+
+    class A,B source
+    class C bronze
+    class D,F,G,H,I silver
+    class J,L,M,N,O,P,S,T gold
+    class E,R quality
+    class Q,K exception
 ```
 
 Unity Catalog governs tables and storage access. Independent durable streaming checkpoints track progress. Delta audit tables capture execution attempts and data quality outcomes.
@@ -69,24 +111,36 @@ Delta is the primary reporting format. Parquet snapshots are opt-in via `--publi
 ## Repository layout
 
 ```text
-.github/workflows/     CI and environment promotion
-contracts/             Versioned source contracts and active versions
-notebooks/             Interactive and development utilities
-pipeline/              Wheel-based job and database deployment definitions
-sql/ddl/               Baseline catalog and metadata definitions
-sql/migrations/        Ordered database changes
-sql/queries/           Operational monitoring
-src/entrypoints/       Executable wheel tasks
-src/autoloader.py      Bronze and Silver streaming
-src/incremental.py     Event processing and historical reporting helpers
-src/scd.py             Dimension history and synchronization
-src/gold.py            Incremental Gold CDF processing
-src/data_contracts.py  Contract compatibility checks
-src/migrations.py      Migration execution and verification
-src/data_quality.py    Data quality framework
-src/quality.py         Reconciliation helpers
-src/audit.py           Operational audit
-tests/                Automated and manual tests
+.
+├── .github/workflows/       # CI/CD and environment deployments
+├── contracts/               # Versioned data contracts
+├── docs/                    # Architecture, operations and validation
+├── notebooks/               # Pipeline notebooks and test data generation
+├── pipeline/                # Job and database deployment orchestration
+├── sql/
+│   ├── ddl/                 # Database initialization
+│   ├── migrations/          # Versioned database migrations
+│   └── queries/             # Operational monitoring
+├── src/
+│   ├── entrypoints/         # Application task entry points
+│   ├── audit.py             # Operational auditing
+│   ├── autoloader.py        # Incremental ingestion and transformation
+│   ├── config.py            # Environment configuration
+│   ├── control.py           # Pipeline control
+│   ├── data_contracts.py    # Data contract validation
+│   ├── data_quality.py      # Metadata-driven data quality
+│   ├── generator.py         # Synthetic retail data generation
+│   ├── gold.py              # Gold reporting and aggregation
+│   ├── incremental.py       # Incremental event and CDF processing
+│   ├── migrations.py        # Database migration framework
+│   ├── quality.py           # Validation and reconciliation
+│   └── scd.py               # Current and historical dimensions
+├── tests/                   # Automated and manual validation
+├── databricks.yml           # Databricks Asset Bundle configuration
+├── pyproject.toml           # Project configuration
+├── setup.py                 # Python packaging
+├── requirements-dev.txt    # Development dependencies
+└── README.md
 ```
 
 ## CI/CD
