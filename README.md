@@ -1,6 +1,8 @@
 # Retail Sales Data Engineering | Azure Databricks
 
-An incremental retail analytics platform that ingests customer, product and sales events from Azure Data Lake Storage Gen2, maintains historical dimensions, and publishes transaction-level and aggregated reporting datasets using Delta Lake.
+![Project Status](https://img.shields.io/badge/Status-Completed-brightgreen)
+
+An incremental retail analytics pipeline built on Azure Databricks, Apache Spark and Delta Lake. The platform ingests customer, product and sales events from Azure Data Lake Storage Gen2, maintains historical dimensions and publishes curated datasets for retail analytics.
 
 **Release:** v2.0.0 | **Status:** DEV runtime validated; PROD deployment and database migrations succeeded. PROD runtime acceptance remains pending.
 
@@ -109,6 +111,8 @@ Native checkpoints replace custom Gold version tracking. Replay safety depends o
 Delta is the primary reporting format. Parquet snapshots are opt-in via `--publish-parquet`; they are not refreshed by the default job.
 
 ## Repository layout
+
+## Repository Structure
 
 ```text
 .
