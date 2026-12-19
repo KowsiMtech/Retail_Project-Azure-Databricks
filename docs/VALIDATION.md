@@ -25,7 +25,26 @@ Gold synchronization also validates affected records during processing. A separa
 | DEV migration 005 | Successful retry recorded alongside original failed attempt |
 | DEV Gold checkpoint initialization | Four checkpoint directories observed; sales_summary commit 0 observed |
 | PROD bundle and database migration workflow | Succeeded; 11m 19s |
-| PROD pipeline and post-run reconciliation | Pending runtime evidence |
+| PROD migration rerun (Bundle #23) | Succeeded; migrations 001–005 skipped; 32 active DQ rules verified |
+| PROD four-stage pipeline | All four tasks succeeded; sum of task durations 25m 20s |
+| PROD standard validation | Succeeded |
+| PROD post-run reconciliation | 15/15 checks passed; zero violations |
+| PROD sales summary CDF | Enabled and verified |
+| PROD Delta history | Versions 0–2 retained; MERGE operations at versions 3–5 |
+| PROD optional Parquet publication | Skipped as configured |
+| Subsequent checkpoint reuse and changed-record-only processing | Pending planned subsequent run |
+| Performance benchmark | Not measured |
+
+### First PROD pipeline after CDF deployment
+
+| Task | Duration | Result |
+|---|---|---|
+| Ingestion | 10m 41s | Succeeded |
+| Transformation | 1m 18s | Succeeded |
+| Aggregation | 11m 56s | Succeeded |
+| Validation | 1m 25s | Succeeded |
+
+The task-duration sum is not a measured wall-clock duration. MERGE history confirms target writes, not checkpoint reuse or a quantified reduction in scanned data. Standard validation and the 15 post-run checks passed; full historical validation and optional Parquet validation are not claimed for this run.
 
 ## Acceptance matrix
 

@@ -4,11 +4,12 @@
 
 An incremental retail analytics pipeline built on Azure Databricks, Apache Spark and Delta Lake. The platform ingests customer, product and sales events from Azure Data Lake Storage Gen2, maintains historical dimensions and publishes curated datasets for retail analytics.
 
-**Release:** v2.0.0 | **Status:** DEV runtime validated; PROD deployment and database migrations succeeded. PROD runtime acceptance remains pending.
+**Release:** v2.0.0 | **Status:** Completed — DEV and PROD deployment, end-to-end execution and post-run reconciliation verified.
 
 ## Architecture
 
 ```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "padding": 25, "nodeSpacing": 60, "rankSpacing": 50}}}%%
 flowchart TD
     A["ADLS Gen2<br/>Customers, Products, Sales"]
     B["Auto Loader<br/>AvailableNow"]
@@ -17,9 +18,9 @@ flowchart TD
     E["Data Quality<br/>Cleansing and Validation"]
     F["Event Ledger<br/>Accepted Business Events"]
     Q["Quarantine<br/>Invalid Records"]
-    G["Silver Layer<br/>Current Records - SCD Type 1"]
-    H["Silver Layer<br/>Historical Records - SCD Type 2"]
-    I["Delta Change Data Feed<br/>Affected-Key Identification"]
+    G["Silver Sales"]
+    H["SCD2 History"]
+    I["CDF: Affected Keys"]
     J["Gold Processing<br/>Temporal Joins"]
     K["Pending Sales<br/>Unresolved Transactions"]
     L["Sales Summary<br/>Delta Table"]
@@ -36,6 +37,7 @@ flowchart TD
     E -->|Invalid| Q
     F --> G
     F --> H
+    F --> U["SCD1 Current State"]
     G --> I
     H --> I
     I --> J
@@ -43,7 +45,7 @@ flowchart TD
     J -->|Resolved| L
     L --> M
     M --> N
-    M --> O
+    N --> O
     M --> P
     L --> R
     K --> R
@@ -62,7 +64,7 @@ flowchart TD
 
     class A,B source
     class C bronze
-    class D,F,G,H,I silver
+    class D,F,G,H,I,U silver
     class J,L,M,N,O,P,S,T gold
     class E,R quality
     class Q,K exception
@@ -150,6 +152,19 @@ Delta is the primary reporting format. Parquet snapshots are opt-in via `--publi
 ## CI/CD
 
 CI checks Python lint, contracts, tests, wheel packaging, installed entry points and packaged SQL resources. Deployment retrieves the validated wheel, validates the DEV bundle, applies required database migrations and executes the DEV pipeline. PROD promotion checks release freshness and artifact consistency, validates and deploys the PROD bundle and applies migrations after approval. The PROD pipeline is run separately under controlled execution.
+
+## Verified release results
+
+| Check | DEV | PROD |
+|---|---|---|
+| Deployment and database migrations | Passed | Passed |
+| Four-stage pipeline | Passed | Passed |
+| Post-run reconciliation | 15/15 passed | 15/15 passed |
+| Reconciliation violations | 0 | 0 |
+
+On 18 December 2026, the first PROD pipeline execution after the CDF release completed successfully. Sales summary history retained earlier versions and recorded three MERGE operations after CDF enablement. A subsequent database deployment skipped all five previously applied migrations. Optional Parquet publication was skipped as configured.
+
+Subsequent checkpoint reuse and changed-record-only processing remain to be verified on a planned later run. No performance or cost improvement is claimed. This is an independent portfolio project using production-oriented practices, not a commercial production workload.
 
 ## Local verification
 

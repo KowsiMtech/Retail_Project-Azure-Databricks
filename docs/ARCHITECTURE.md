@@ -35,3 +35,7 @@ Baseline DDL initializes the database. Ordered SQL migrations introduce micro-ba
 - Standard validation is the default; full historical reconciliation is available when stronger assurance is needed.
 - Checkpoints are durable progress state, not a backup. CDF history can expire. Multi-table operations are not globally atomic.
 - Separate deployment and PROD execution allow a controlled release window; successful deployment is not equivalent to successful processing.
+
+## Runtime evidence
+
+DEV and PROD four-stage executions and post-run reconciliation passed (15/15 checks in each environment). PROD sales_summary history shows CDF configuration followed by MERGE operations at versions 3–5, preserving earlier history. A PROD database deployment rerun skipped migrations 001–005. These observations support the deployed design; subsequent checkpoint reuse and changed-record-only processing remain unverified. See [validation](VALIDATION.md).
