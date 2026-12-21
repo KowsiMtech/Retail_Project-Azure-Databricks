@@ -1,4 +1,6 @@
-# Operations and recovery
+# Deployment and operations
+
+[Project overview](../README.md)
 
 ## Release workflow
 
@@ -8,7 +10,7 @@ Review code and contracts, pass CI, merge approved changes, deploy the validated
 
 After the approved PROD deployment and database migration workflow succeeds, open the PROD workspace, select Jobs & Pipelines, open the retail sales pipeline and choose Run now. Do not manually rerun the database deployment job merely to start processing. DEV processing is triggered automatically by the deployment workflow; PROD processing is deliberately separate.
 
-The 18 December 2026 PROD database deployment rerun skipped migrations 001–005 and verified 32 active DQ rules. The subsequent manually triggered data pipeline and read-only reconciliation succeeded. A database deployment rerun is not evidence of a data pipeline run. The reason Bundle #23 detected migration work has not been independently established.
+The 18 December 2026 PROD database deployment rerun skipped migrations 001–005 and verified 32 active DQ rules. The subsequent manually triggered data pipeline and read-only reconciliation succeeded. A database deployment rerun is not evidence of a data pipeline run. 
 
 ## Post-run checks
 
@@ -28,3 +30,23 @@ Inspect job status and task logs; review stage and micro-batch audit attempts, D
 Never manually edit streaming offsets, delete checkpoints, truncate business tables or remove failed migration attempts as a routine fix. A controlled rebuild or rollback requires explicit impact analysis and approval. Automated rollback and disaster-recovery certification are not claimed.
 
 After successful reconciliation, terminate idle all-purpose compute; do not terminate compute supporting an active job. Preserve checkpoints and verify reuse during the next planned run rather than launching an unnecessary run solely for evidence.
+
+## Deployment versus processing
+
+```mermaid
+flowchart TD
+    A[CI Validated Wheel] --> B[DEV Deploy]
+    B --> C[Required Migrations]
+    C --> D[DEV Pipeline]
+    D --> E[DEV Validation]
+    E --> F[PROD Approval]
+    F --> G[PROD Deploy]
+    G --> H[Required Migrations]
+    H --> I[Release Complete]
+    I -.-> J[Manual PROD Run]
+    J --> K[Validation]
+```
+
+Database migrations are automated when change detection or an explicit migration request requires them, after PROD approval. The database deployment job must succeed before dependent processing begins. Business processing is deliberately separate: this portfolio uses manual PROD execution to control compute usage and release timing. A recurring operational workload could instead use a scheduled or event-driven trigger.
+
+Documentation-only changes do not require a new business processing run. The current workflow may still trigger deployment; filtering such changes is a future improvement, not an implemented feature.

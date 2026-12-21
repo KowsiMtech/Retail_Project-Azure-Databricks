@@ -1,4 +1,6 @@
-# Validation and acceptance
+# Testing and validation
+
+[Project overview](../README.md)
 
 ## Automated checks
 
@@ -64,3 +66,17 @@ These are expected outcomes, not blanket claims of executed tests.
 | PROD acceptance | All four tasks succeed and reconciliation passes |
 
 Retain run identifiers, task outcomes, migration status and reconciliation results. Do not publish unredacted infrastructure or identity screenshots.
+
+## Runtime evidence
+
+### PROD standard validation
+
+![Pipeline validation](screenshots/157_PROD_Pipeline_Validation_Success.png)
+
+### PROD reconciliation
+
+![Reconciliation results](screenshots/159_PROD_Reconciliation_Success.png)
+
+### Gold Delta history
+
+![Gold MERGE history](screenshots/160_PROD_Incremental_Gold_Merge_History.png)

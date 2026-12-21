@@ -1,5 +1,9 @@
 # Architecture and engineering decisions
 
+[Project overview](../README.md)
+
+The design separates ingestion, business-state maintenance and reporting so each stage can evolve independently.
+
 ## Processing boundaries
 
 The job executes ingestion, transformation, aggregation and validation sequentially using Python wheel entry points. The configured job allows one concurrent run and uses single-node job compute (Databricks Runtime 17.3). This is a project-scale configuration, not a measured production capacity recommendation.
@@ -39,3 +43,32 @@ Baseline DDL initializes the database. Ordered SQL migrations introduce micro-ba
 ## Runtime evidence
 
 DEV and PROD four-stage executions and post-run reconciliation passed (15/15 checks in each environment). PROD sales_summary history shows CDF configuration followed by MERGE operations at versions 3–5, preserving earlier history. A PROD database deployment rerun skipped migrations 001–005. These observations support the deployed design; subsequent checkpoint reuse and changed-record-only processing remain unverified. See [validation](VALIDATION.md).
+
+## Implementation map
+
+| Module | Responsibility |
+|---|---|
+| `src/autoloader.py` | File discovery and streaming transformation |
+| `src/scd.py` | Current state, historical intervals and temporal enrichment |
+| `src/gold.py` | CDF consumption, affected sales and reporting synchronization |
+| `src/incremental.py` | Incremental event processing |
+| `src/data_contracts.py` | Contract governance |
+| `src/migrations.py` | Database evolution |
+| `src/audit.py` | Execution audit |
+
+## Gold data flow
+
+```mermaid
+flowchart TD
+    A[Silver Sales] --> D[CDF]
+    B[Customer History] --> D
+    C[Product History] --> D
+    D --> E[Affected Sales]
+    E --> F[Temporal Join]
+    F --> G[Sales Summary]
+    F --> H[Pending Sales]
+    G --> I[Report CDF]
+    I --> J[Customer Revenue]
+    I --> K[Top Products]
+    J --> L[Top Customers]
+```
