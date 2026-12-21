@@ -508,49 +508,36 @@ Existing table history was preserved during the transition to incremental Gold p
 
 ```text
 .
-├── .github/
-│   └── workflows/
-│       ├── ci.yml
-│       └── deploy.yml
-├── contracts/
-│   ├── active.yaml
-│   ├── customers/
-│   ├── products/
-│   └── sales/
-├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── VALIDATION.md
-│   ├── OPERATIONS.md
-│   └── screenshots/
-├── notebooks/
-├── pipeline/
-│   ├── database_deployment.yml
-│   └── job.yml
+├── .github/workflows/       # CI/CD and environment deployments
+├── contracts/               # Versioned data contracts
+├── docs/                    # Architecture, operations and validation
+├── notebooks/               # Pipeline notebooks and test data generation
+├── pipeline/                # Job and database deployment orchestration
 ├── sql/
-│   ├── ddl/
-│   ├── migrations/
-│   └── queries/
+│   ├── ddl/                 # Database initialization
+│   ├── migrations/          # Versioned database migrations
+│   └── queries/             # Operational monitoring
 ├── src/
-│   ├── entrypoints/
-│   ├── audit.py
-│   ├── autoloader.py
-│   ├── config.py
-│   ├── control.py
-│   ├── data_contracts.py
-│   ├── data_quality.py
-│   ├── generator.py
-│   ├── gold.py
-│   ├── incremental.py
-│   ├── migrations.py
-│   ├── quality.py
-│   ├── sample.py
-│   └── scd.py
-├── tests/
-├── databricks.yml
-├── pyproject.toml
-├── requirements-dev.txt
-├── setup.py
-└── README.md
+│   ├── entrypoints/         # Application task entry points
+│   ├── audit.py             # Operational auditing
+│   ├── autoloader.py        # Incremental ingestion and transformation
+│   ├── config.py            # Environment configuration
+│   ├── control.py           # Pipeline control
+│   ├── data_contracts.py    # Data contract validation
+│   ├── data_quality.py      # Metadata-driven data quality
+│   ├── generator.py         # Synthetic retail data generation
+│   ├── gold.py              # Gold reporting and aggregation
+│   ├── incremental.py       # Incremental event and CDF processing
+│   ├── migrations.py        # Database migration framework
+│   ├── quality.py           # Validation and reconciliation
+│   ├── sample.py            # Sample data utilities
+│   └── scd.py               # Current and historical dimensions
+├── tests/                   # Automated and manual validation
+├── databricks.yml           # Databricks Asset Bundle configuration
+├── pyproject.toml           # Project configuration
+├── setup.py                 # Python packaging
+├── requirements-dev.txt     # Development dependencies
+└── README.md                # Project overview and documentation
 ```
 
 ## Getting Started
