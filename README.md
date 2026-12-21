@@ -9,13 +9,15 @@
 
 ## Project Overview
 
-An end-to-end retail data engineering platform built on Azure Databricks, implementing a reusable incremental processing framework using PySpark, Delta Lake and Azure Data Lake Storage Gen2.
+An end-to-end retail data engineering platform built on Azure Databricks to process incremental customer, product and sales data and deliver reliable, analytics-ready datasets.
 
-The platform processes customer, product and sales data through a Medallion Architecture, maintains historical dimension records and delivers analytics-ready datasets for retail reporting.
+The platform implements a Medallion Architecture on Azure Data Lake Storage Gen2 using Databricks Auto Loader, Structured Streaming, PySpark and Delta Lake. Independent native checkpoints track processing progress across ingestion, transformation and reporting.
 
-Developed as an independent portfolio project, the implementation covers the complete data engineering lifecycle, including cloud infrastructure, incremental ingestion, historical data management, data quality, automated testing, CI/CD and controlled environment deployments.
+Business processing includes event deduplication, SCD Type 1 and Type 2, late-arriving dimension handling, temporal sales enrichment, pending sales reconciliation and incremental Gold reporting using Delta Change Data Feed.
 
-The project evolved from a conventional batch processing pipeline into a checkpoint-driven incremental architecture using Databricks Auto Loader, Structured Streaming and Delta Change Data Feed.
+Metadata-driven data quality, quarantine management, versioned data contracts, operational auditing and database migrations support data reliability and governance. A modular Python application, automated tests, wheel packaging, Databricks Asset Bundles and GitHub Actions support controlled DEV and PROD deployments.
+
+This independent portfolio project has been deployed and executed in both environments, with all 15 post-run reconciliation checks passing in each environment.
 
 ## Project Objectives
 
@@ -50,15 +52,17 @@ flowchart TD
     J --> L["Sales Summary"]
     L --> M["Delta CDF"]
     M --> N["Customer Revenue"]
-    M --> O["Top Customers"]
+    N --> O["Top Customers"]
     M --> P["Top Products"]
     K --> R["Validation"]
     L --> R
     N --> R
     O --> R
     P --> R
-    R --> S["Reporting Tables"]
-    S -.-> T["Optional Parquet"]
+    L -.-> T["Optional Parquet"]
+    N -.-> T
+    O -.-> T
+    P -.-> T
 
     classDef source fill:#E8F1FC,stroke:#2563EB,color:#172554
     classDef bronze fill:#F5E6D3,stroke:#A16207,color:#713F12
@@ -70,7 +74,7 @@ flowchart TD
     class A,B source
     class C bronze
     class D,F,G,H,I,V silver
-    class J,L,M,N,O,P,S,T gold
+    class J,L,M,N,O,P,T gold
     class E,R quality
     class Q,K exception
 ```
@@ -125,7 +129,7 @@ Key infrastructure components include:
 
 DEV and PROD configurations are maintained separately to prevent normal pipeline execution from mixing environment data or processing state.
 
-Infrastructure provisioning and application deployment are treated as separate responsibilities. Terraform configuration exists in the local project archive; the application repository ignores the Terraform directory.
+Infrastructure provisioning and application deployment are treated as separate responsibilities. Terraform provisioning is maintained separately from the tracked application code.
 
 ## Data Model
 
@@ -225,9 +229,11 @@ Delta Lake is the primary reporting format. Optional Parquet publication is avai
 
 ## Incremental Processing Architecture
 
-A major enhancement in Version 2 was replacing full Gold recomputation with incremental processing using native Delta Change Data Feed.
+Incremental processing spans Bronze, Silver and Gold. Auto Loader discovers incoming source files, Structured Streaming processes Bronze records in checkpoint-driven micro-batches, and Delta Change Data Feed identifies downstream changes for Gold reporting.
 
-The original full-recomputation approach provided a straightforward way to establish correct reporting outputs. As the platform evolved, affected-key processing was introduced to reduce unnecessary historical recomputation.
+Gold processing identifies affected sales and reporting groups and recalculates them from authoritative Delta tables rather than routinely rebuilding all historical reporting outputs. Some reconciliation and global ranking operations can still read wider datasets.
+
+Independent checkpoints and replay-safe business-state synchronization support reliable retries. Subsequent checkpoint reuse and measured performance improvements remain to be verified.
 
 ### Change Propagation
 
@@ -271,7 +277,7 @@ Recalculating affected groups rather than directly adding CDF amounts simplifies
 
 Native Structured Streaming checkpoints maintain processing progress independently across Bronze, Silver and Gold streams.
 
-The design replaces custom Gold version tracking with Spark-managed streaming state.
+Gold uses Spark-managed streaming progress rather than application-managed CDF offsets.
 
 Checkpoint locations are preserved across normal executions and retries. Subsequent Gold checkpoint reuse and changed-record-only processing have not yet been independently verified.
 
@@ -508,36 +514,49 @@ Existing table history was preserved during the transition to incremental Gold p
 
 ```text
 .
-├── .github/workflows/       # CI/CD and environment deployments
-├── contracts/               # Versioned data contracts
-├── docs/                    # Architecture, operations and validation
-├── notebooks/               # Pipeline notebooks and test data generation
-├── pipeline/                # Job and database deployment orchestration
-├── sql/
-│   ├── ddl/                 # Database initialization
-│   ├── migrations/          # Versioned database migrations
-│   └── queries/             # Operational monitoring
-├── src/
-│   ├── entrypoints/         # Application task entry points
-│   ├── audit.py             # Operational auditing
-│   ├── autoloader.py        # Incremental ingestion and transformation
-│   ├── config.py            # Environment configuration
-│   ├── control.py           # Pipeline control
-│   ├── data_contracts.py    # Data contract validation
-│   ├── data_quality.py      # Metadata-driven data quality
-│   ├── generator.py         # Synthetic retail data generation
-│   ├── gold.py              # Gold reporting and aggregation
-│   ├── incremental.py       # Incremental event and CDF processing
-│   ├── migrations.py        # Database migration framework
-│   ├── quality.py           # Validation and reconciliation
-│   ├── sample.py            # Sample data utilities
-│   └── scd.py               # Current and historical dimensions
-├── tests/                   # Automated and manual validation
-├── databricks.yml           # Databricks Asset Bundle configuration
-├── pyproject.toml           # Project configuration
-├── setup.py                 # Python packaging
-├── requirements-dev.txt     # Development dependencies
-└── README.md                # Project overview and documentation
+├── .github/                         # CI/CD configuration
+│   └── workflows/                   # Build and deployment workflows
+│       ├── ci.yml                   # Continuous integration
+│       └── deploy.yml               # Environment deployments
+├── contracts/                       # Versioned source contracts
+│   ├── active.yaml                  # Active contract versions
+│   ├── customers/                   # Customer contracts
+│   ├── products/                    # Product contracts
+│   └── sales/                       # Sales contracts
+├── docs/                            # Technical documentation
+│   ├── ARCHITECTURE.md              # System design
+│   ├── VALIDATION.md                # Testing and runtime evidence
+│   ├── OPERATIONS.md                # Deployment and recovery
+│   └── screenshots/                 # Validation evidence
+├── notebooks/                       # Pipeline notebooks and test data generation
+├── pipeline/                        # Job orchestration
+│   ├── database_deployment.yml      # Database deployment job
+│   └── job.yml                      # Data pipeline job
+├── sql/                             # Database resources
+│   ├── ddl/                         # Baseline database initialization
+│   ├── migrations/                  # Versioned database migrations
+│   └── queries/                     # Operational monitoring
+├── src/                             # Reusable Python application
+│   ├── entrypoints/                 # Wheel task entry points
+│   ├── audit.py                     # Operational auditing
+│   ├── autoloader.py                # Incremental ingestion and transformation
+│   ├── config.py                    # Environment configuration
+│   ├── control.py                   # Pipeline control
+│   ├── data_contracts.py            # Data contract validation
+│   ├── data_quality.py              # Metadata-driven data quality
+│   ├── generator.py                 # Synthetic retail data generation
+│   ├── gold.py                      # Gold reporting and aggregation
+│   ├── incremental.py               # Incremental event and CDF processing
+│   ├── migrations.py                # Database migration framework
+│   ├── quality.py                   # Validation and reconciliation
+│   ├── sample.py                    # Sample data utilities
+│   └── scd.py                       # Current and historical dimensions
+├── tests/                           # Automated and manual validation
+├── databricks.yml                   # Databricks Asset Bundle configuration
+├── pyproject.toml                   # Project configuration
+├── requirements-dev.txt             # Development dependencies
+├── setup.py                         # Python packaging
+└── README.md                        # Project overview and documentation
 ```
 
 ## Getting Started
