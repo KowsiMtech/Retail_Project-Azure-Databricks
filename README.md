@@ -1,59 +1,64 @@
 # Retail Sales Data Engineering | Azure Databricks
 
 ![Project Status](https://img.shields.io/badge/Status-Completed-brightgreen)
+![Release](https://img.shields.io/badge/Release-v2.0.0-blue)
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![Databricks](https://img.shields.io/badge/Azure-Databricks-FF3621?logo=databricks&logoColor=white)
+![Delta Lake](https://img.shields.io/badge/Delta-Lake-00ADD8)
+![GitHub Actions](https://img.shields.io/badge/CI%2FCD-GitHub_Actions-2088FF?logo=githubactions&logoColor=white)
 
-An incremental retail analytics pipeline built on Azure Databricks, Apache Spark and Delta Lake. The platform ingests customer, product and sales events from Azure Data Lake Storage Gen2, maintains historical dimensions and publishes curated datasets for retail analytics.
+## Project Overview
 
-**Release:** v2.0.0 | **Status:** Completed — DEV and PROD deployment, end-to-end execution and post-run reconciliation verified.
+An end-to-end retail data engineering platform built on Azure Databricks, implementing a reusable incremental processing framework using PySpark, Delta Lake and Azure Data Lake Storage Gen2.
+
+The platform processes customer, product and sales data through a Medallion Architecture, maintains historical dimension records and delivers analytics-ready datasets for retail reporting.
+
+Developed as an independent portfolio project, the implementation covers the complete data engineering lifecycle, including cloud infrastructure, incremental ingestion, historical data management, data quality, automated testing, CI/CD and controlled environment deployments.
+
+The project evolved from a conventional batch processing pipeline into a checkpoint-driven incremental architecture using Databricks Auto Loader, Structured Streaming and Delta Change Data Feed.
+
+## Project Objectives
+
+- Build a reusable and modular data processing framework.
+- Process newly arriving data without repeatedly ingesting historical files.
+- Maintain accurate customer and product history using Slowly Changing Dimensions.
+- Handle duplicate events, late-arriving records and missing dimension references.
+- Incrementally maintain analytical datasets using Delta Change Data Feed.
+- Establish consistent data quality and schema governance.
+- Automate testing, packaging and environment-specific deployments.
+- Support reliable pipeline retries and operational monitoring.
 
 ## Architecture
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 25, "nodeSpacing": 60, "rankSpacing": 50}}}%%
-flowchart TD
-    A["ADLS Gen2<br/>Customers, Products, Sales"]
-    B["Auto Loader<br/>AvailableNow"]
-    C["Bronze Layer<br/>Raw Delta Tables"]
-    D["Structured Streaming<br/>foreachBatch"]
-    E["Data Quality<br/>Cleansing and Validation"]
-    F["Event Ledger<br/>Accepted Business Events"]
-    Q["Quarantine<br/>Invalid Records"]
-    G["Silver Sales"]
-    H["SCD2 History"]
-    I["CDF: Affected Keys"]
-    J["Gold Processing<br/>Temporal Joins"]
-    K["Pending Sales<br/>Unresolved Transactions"]
-    L["Sales Summary<br/>Delta Table"]
-    M["Change Data Feed<br/>Incremental Aggregation"]
-    N["Customer Revenue"]
-    O["Top Customers"]
-    P["Top Products"]
-    R["Reconciliation<br/>Business Validation"]
-    S["Reporting-Ready<br/>Delta Tables"]
-    T["Optional Parquet<br/>Publication"]
+The platform follows a layered Medallion Architecture, with independent processing stages and durable checkpoints.
 
-    A --> B --> C --> D --> E
-    E -->|Valid| F
-    E -->|Invalid| Q
-    F --> G
-    F --> H
-    F --> U["SCD1 Current State"]
-    G --> I
+```mermaid
+flowchart TD
+    A["ADLS Gen2"] --> B["Auto Loader"]
+    B --> C["Bronze Delta"]
+    C --> D["Silver Processing"]
+    D --> E["Data Quality"]
+    E -->|Invalid| Q["Quarantine"]
+    E -->|Valid| F["Event Ledger"]
+    F --> G["SCD Type 1"]
+    F --> H["SCD Type 2"]
+    E -->|Valid sales| V["Silver Sales"]
+    V --> I["Delta CDF"]
     H --> I
-    I --> J
-    J -->|Unresolved| K
-    J -->|Resolved| L
-    L --> M
-    M --> N
-    N --> O
-    M --> P
+    I --> J["Temporal Joins"]
+    J --> K["Pending Sales"]
+    J --> L["Sales Summary"]
+    L --> M["Delta CDF"]
+    M --> N["Customer Revenue"]
+    M --> O["Top Customers"]
+    M --> P["Top Products"]
+    K --> R["Validation"]
     L --> R
-    K --> R
     N --> R
     O --> R
     P --> R
-    R --> S
-    S -.-> T
+    R --> S["Reporting Tables"]
+    S -.-> T["Optional Parquet"]
 
     classDef source fill:#E8F1FC,stroke:#2563EB,color:#172554
     classDef bronze fill:#F5E6D3,stroke:#A16207,color:#713F12
@@ -64,124 +69,565 @@ flowchart TD
 
     class A,B source
     class C bronze
-    class D,F,G,H,I,U silver
+    class D,F,G,H,I,V silver
     class J,L,M,N,O,P,S,T gold
     class E,R quality
     class Q,K exception
 ```
 
-Unity Catalog governs tables and storage access. Independent durable streaming checkpoints track progress. Delta audit tables capture execution attempts and data quality outcomes.
+### Architecture Components
 
-## Technology stack
-
-Azure Databricks, ADLS Gen2, PySpark, Spark SQL, Delta Lake, Auto Loader, Structured Streaming, Unity Catalog, Databricks Jobs and Asset Bundles, GitHub Actions, Python wheels, pytest and Ruff.
-
-## Engineering capabilities
-
-| Layer | Implementation |
+| Component | Responsibility |
 |---|---|
-| Bronze | Explicit JSON schemas, rescued fields, file metadata, append-only Delta, checkpointed ingestion |
-| Silver | Data quality, deterministic event deduplication, event ledgers, SCD1 current state, SCD2 history and late-arriving dimension reconstruction |
-| Gold | Native Delta CDF, affected-key recomputation, historical sales enrichment, pending sales, incremental customer and product reporting |
-| Governance | Unity Catalog, environment-specific configuration and service principal execution |
-| Delivery | Versioned contracts, automated tests, immutable release artifact promotion, versioned database migrations and PROD approval |
-| Operations | Audit history, standard and full reconciliation modes, optional Parquet publication |
+| ADLS Gen2 | Source files, Delta datasets and streaming checkpoints |
+| Bronze | Incremental ingestion and raw data preservation |
+| Silver | Data cleansing, deduplication and historical dimension management |
+| Gold | Historical sales enrichment and analytical aggregations |
+| Quarantine | Invalid and conflicting business records |
+| Metadata | Pipeline auditing, quality rules and migration history |
+| Unity Catalog | Data governance and access management |
+| Databricks Jobs | Pipeline orchestration and task execution |
+| GitHub Actions | Continuous integration and deployment |
 
-## Data model
+## Technology Stack
 
-| Dataset | Business key | Purpose |
+| Category | Technologies |
+|---|---|
+| Cloud Platform | Microsoft Azure |
+| Data Storage | Azure Data Lake Storage Gen2 |
+| Data Processing | Azure Databricks, Apache Spark, PySpark |
+| Programming | Python, SQL |
+| Storage Format | Delta Lake, JSON, Parquet |
+| Incremental Processing | Auto Loader, Structured Streaming, Delta CDF |
+| Data Governance | Unity Catalog |
+| Infrastructure Provisioning | Terraform (maintained separately from tracked application code) |
+| Orchestration | Databricks Jobs |
+| Deployment | Databricks Asset Bundles |
+| CI/CD | GitHub Actions |
+| Testing | pytest |
+| Code Quality | Ruff |
+| Packaging | Python Wheel |
+| Version Control | Git, GitHub |
+
+## Azure Infrastructure
+
+The platform uses Azure storage and Databricks resources with environment-specific configurations.
+
+Key infrastructure components include:
+
+- Azure Data Lake Storage Gen2.
+- Azure Databricks workspaces.
+- Unity Catalog catalogs and schemas.
+- Storage credentials and external locations.
+- Service principals for automated deployment and execution.
+- Databricks job compute.
+- Environment-specific storage paths and checkpoints.
+
+DEV and PROD configurations are maintained separately to prevent normal pipeline execution from mixing environment data or processing state.
+
+Infrastructure provisioning and application deployment are treated as separate responsibilities. Terraform configuration exists in the local project archive; the application repository ignores the Terraform directory.
+
+## Data Model
+
+The source data represents three core retail business entities.
+
+| Dataset | Business Key | Description |
 |---|---|---|
-| Customers | CustomerID | Customer attributes and history |
-| Products | ProductID | Product attributes and historical pricing |
-| Sales | SaleID | Transaction quantities and dates |
+| Customers | CustomerID | Customer information and attribute changes |
+| Products | ProductID | Product information and historical pricing |
+| Sales | SaleID | Retail transactions, quantities and transaction dates |
 
-Sales use dimension versions effective on the transaction date. Missing historical matches are retained as pending sales rather than silently discarded.
+Synthetic retail data is generated to simulate initial loads, incremental arrivals and business record changes.
 
-| Gold table | Grain / purpose |
+The processing model supports current-state records, historical dimensions and transaction-level reporting.
+
+## Data Pipeline Implementation
+
+### Bronze Layer — Incremental Ingestion
+
+The Bronze layer ingests incoming JSON files using Databricks Auto Loader.
+
+Each dataset maintains independent schema and checkpoint locations, allowing ingestion progress to be tracked across executions.
+
+Implementation includes:
+
+- Incremental file discovery.
+- Explicit source schemas.
+- Schema rescue handling.
+- Source file metadata and ingestion timestamps.
+- Append-only Delta storage.
+- Independent streaming checkpoints.
+- AvailableNow trigger for scheduled incremental processing.
+
+The AvailableNow trigger processes available input and terminates when processing is complete, avoiding the need for continuously running streaming compute.
+
+### Silver Layer — Data Transformation
+
+The Silver layer converts raw records into validated and structured business datasets.
+
+Transformations are executed using Structured Streaming and `foreachBatch`, with Delta Lake operations used to maintain curated tables.
+
+Processing includes:
+
+- Data type validation and standardization.
+- Business key validation.
+- Duplicate event detection.
+- Conflicting event handling.
+- Metadata-driven data quality checks.
+- Accepted event ledger maintenance.
+- SCD Type 1 and Type 2 processing.
+- Late-arriving dimension event handling.
+- Quarantine management.
+
+#### SCD Type 1
+
+SCD Type 1 maintains the latest business state for customer and product records.
+
+Delta MERGE operations synchronize incoming changes with existing records using business keys.
+
+#### SCD Type 2
+
+SCD Type 2 maintains historical customer and product versions with effective date intervals.
+
+Rather than assuming dimension changes always arrive in chronological order, the implementation maintains accepted business events and reconstructs the history of affected business keys when required.
+
+The processing approach includes:
+
+1. Identify affected business keys.
+2. Retrieve accepted historical events.
+3. Detect meaningful attribute changes using deterministic hashing.
+4. Reconstruct effective date intervals using Spark window functions.
+5. Generate deterministic historical surrogate keys.
+6. Synchronize the resulting history using Delta MERGE.
+
+This approach supports late-arriving events while preserving historical consistency.
+
+### Gold Layer — Analytical Processing
+
+The Gold layer produces transaction-level and aggregated retail reporting datasets.
+
+Sales records are enriched using the customer and product dimension versions effective on the transaction date.
+
+Temporal joins ensure that historical sales are associated with the appropriate historical dimension attributes and product pricing.
+
+Sales without matching historical dimensions are maintained as pending records instead of being silently discarded.
+
+#### Gold Reporting Tables
+
+| Table | Description |
 |---|---|
-| `sales_summary` | One enriched row per SaleID |
-| `customer_revenue` | CustomerID and CustomerName; revenue |
-| `top_products` | ProductID and ProductName; units sold and revenue |
-| `top_customers` | Global top three customer reporting groups by revenue, with deterministic tie-breaking |
+| `sales_summary` | Enriched transaction-level sales reporting |
+| `customer_revenue` | Revenue aggregated by customer reporting group |
+| `top_customers` | Top three customer reporting groups by revenue |
+| `top_products` | Product-level units sold and revenue |
 
-## Incremental design
+Delta Lake is the primary reporting format. Optional Parquet publication is available for downstream consumers requiring file-based access.
 
-Bronze and Silver use independent AvailableNow streams. Gold consumes CDF from Silver sales and customer/product history, identifies impacted sales, and synchronizes affected records against current curated state. A second CDF stage consumes changes from Gold sales summary to recompute impacted customer and product groups. Global top-three ranking is refreshed from the customer revenue table. Deletion reconciliation and validation may scan wider state; this is not a claim that every operation reads only changed rows.
+## Incremental Processing Architecture
 
-Native checkpoints replace custom Gold version tracking. Replay safety depends on deterministic, idempotent synchronization and preserved checkpoints. Multiple Delta tables are not updated in a single atomic transaction. CDF retention and checkpoint continuity are operational dependencies.
+A major enhancement in Version 2 was replacing full Gold recomputation with incremental processing using native Delta Change Data Feed.
 
-Delta is the primary reporting format. Parquet snapshots are opt-in via `--publish-parquet`; they are not refreshed by the default job.
+The original full-recomputation approach provided a straightforward way to establish correct reporting outputs. As the platform evolved, affected-key processing was introduced to reduce unnecessary historical recomputation.
 
-## Repository layout
+### Change Propagation
+
+```mermaid
+flowchart TD
+    A["Silver Sales"] --> D["Delta CDF"]
+    B["Customer History"] --> D
+    C["Product History"] --> D
+    D --> E["Affected Sales"]
+    E --> F["Historical Enrichment"]
+    F --> G["Sales Summary"]
+    F --> H["Pending Sales"]
+    G --> I["Delta CDF"]
+    I --> J["Affected Groups"]
+    J --> K["Customer Revenue"]
+    J --> L["Top Products"]
+    K --> M["Top Customers"]
+```
+
+The incremental Gold implementation operates in two stages.
+
+#### Stage 1 — Incremental Sales Enrichment
+
+Changes from Silver sales and historical dimension tables identify affected sales records.
+
+Sales changes identify affected transactions directly, while dimension changes identify related customer or product keys and their associated transactions.
+
+Affected sales are recalculated from authoritative Silver data and synchronized with Gold and pending sales tables.
+
+#### Stage 2 — Incremental Reporting Aggregation
+
+Changes from the Gold sales summary identify affected customer and product reporting groups.
+
+The relevant groups are recalculated from current Gold data and synchronized with the reporting tables.
+
+Obsolete reporting groups are reconciled, and the global top-three customer ranking is refreshed.
+
+Recalculating affected groups rather than directly adding CDF amounts simplifies the handling of updates, deletes and replayed processing.
+
+### Checkpoint Management
+
+Native Structured Streaming checkpoints maintain processing progress independently across Bronze, Silver and Gold streams.
+
+The design replaces custom Gold version tracking with Spark-managed streaming state.
+
+Checkpoint locations are preserved across normal executions and retries. Subsequent Gold checkpoint reuse and changed-record-only processing have not yet been independently verified.
+
+## Data Quality Framework
+
+Data quality is integrated into the transformation and validation stages rather than being treated as a separate reporting activity.
+
+The platform implements metadata-driven quality rules covering business key integrity, required fields, duplicate records and other dataset-specific validation requirements.
+
+### Quality Processing
+
+```mermaid
+flowchart LR
+    A["Incoming Records"] --> B["Quality Rules"]
+    B -->|Passed| C["Curated Data"]
+    B -->|Failed| D["Quarantine"]
+    B --> E["Quality Results"]
+    E --> F["Audit Tables"]
+```
+
+The framework maintains quality rule definitions, rule execution results and batch-level outcomes.
+
+Invalid records remain available for investigation without contaminating curated reporting datasets.
+
+## Data Contracts
+
+Versioned YAML data contracts define the expected structure of customer, product and sales datasets.
+
+```text
+contracts/
+├── active.yaml
+├── customers/
+│   └── v1.0.0.yaml
+├── products/
+│   └── v1.0.0.yaml
+└── sales/
+    └── v1.0.0.yaml
+```
+
+Each contract defines dataset fields, data types, required attributes, business keys and source format expectations.
+
+Contract validation is integrated into CI to enforce:
+
+- Valid contract definitions.
+- Semantic versioning.
+- Published contract immutability.
+- Schema compatibility.
+- Required field validation.
+- Runtime schema alignment.
+
+This establishes a controlled approach to source schema changes alongside runtime data quality validation.
+
+## Database Migration Framework
+
+Database changes are managed through ordered SQL migrations instead of manually modifying environment tables.
+
+| Migration | Purpose |
+|---|---|
+| 001 | Micro-batch audit framework |
+| 002 | Gold external table registration |
+| 003 | Data quality metadata tables |
+| 004 | Data quality rule initialization |
+| 005 | Incremental Gold processing support |
+
+The migration framework records execution attempts, checksums and verification results.
+
+Previously successful migrations are skipped during subsequent deployment executions, while failed migrations remain traceable for investigation and retry.
+
+## Pipeline Orchestration
+
+The platform is orchestrated using Databricks Jobs with four sequential processing stages.
+
+```mermaid
+flowchart LR
+    A["Ingestion"] --> B["Transformation"]
+    B --> C["Aggregation"]
+    C --> D["Validation"]
+```
+
+| Task | Responsibility |
+|---|---|
+| Ingestion | Discover and ingest source files |
+| Transformation | Validate and maintain Silver datasets |
+| Aggregation | Incrementally synchronize Gold reporting tables |
+| Validation | Verify data integrity and reporting consistency |
+
+Each stage is implemented as a Python wheel entry point.
+
+Business logic is maintained in reusable Python modules rather than being embedded entirely within notebooks.
+
+## CI/CD
+
+GitHub Actions and Databricks Asset Bundles automate application validation, packaging and environment deployments.
+
+```mermaid
+flowchart TD
+    A["Feature Branch"] --> B["Pull Request"]
+    B --> C["CI Checks"]
+    C --> D["Merge to Main"]
+    D --> E["Validated Wheel"]
+    E --> F["DEV Deployment"]
+    F --> X["Required DEV Migrations"]
+    X --> G["DEV Pipeline"]
+    G --> H["DEV Validation"]
+    H --> I["Manual Approval"]
+    I --> J["PROD Deployment"]
+    J --> K["Required PROD Migrations"]
+    K --> Y["Release Complete"]
+    Y -.-> L["Controlled PROD Run"]
+    L --> M["PROD Validation"]
+```
+
+### Continuous Integration
+
+The CI workflow validates:
+
+- Python code quality.
+- Automated unit and integration tests.
+- Data contract compatibility.
+- Python wheel packaging.
+- Installed application entry points.
+- Packaged SQL resources.
+
+### Continuous Deployment
+
+The deployment workflow promotes the validated application artifact through environment-specific stages.
+
+DEV deployment includes database initialization, required migrations and pipeline execution.
+
+PROD promotion requires approval and deploys the validated artifact using environment-specific configurations. Required database migrations run automatically when migration change detection or an explicit migration request requires them. Successful migration completion is required before dependent processing.
+
+PROD pipeline execution is controlled separately from application deployment. Manual execution is intentional for this portfolio to control compute costs and release timing. Recurring business workloads can instead use scheduled or event-driven execution. Documentation-only changes do not require a new data processing run; deployment path filtering is a future improvement.
+
+## Testing and Validation
+
+The testing strategy combines automated code-level testing with runtime validation in Databricks.
+
+| Testing Area | Coverage |
+|---|---|
+| Configuration | Environment-specific application settings |
+| Data Quality | Rule evaluation and invalid record handling |
+| Data Contracts | Versioning and schema compatibility |
+| Incremental Processing | Event processing and affected-key logic |
+| Gold Processing | Sales enrichment and reporting synchronization |
+| Database Migrations | Execution tracking and retry behavior |
+| Auditing | Pipeline and micro-batch execution records |
+| Data Generation | Synthetic source data generation |
+| Integration | Interaction between processing components |
+
+The platform provides standard and full validation modes.
+
+Standard validation verifies key integrity, sales coverage, dimension history and reporting consistency.
+
+Full validation provides additional historical recomputation and reconciliation when stronger verification is required.
+
+## Implementation Challenges
+
+### Historical Dimension Changes
+
+Dimension events may arrive after their effective business dates.
+
+Maintaining only the latest dimension state would produce incorrect historical sales reporting.
+
+The implementation addresses this through accepted event ledgers, affected-key history reconstruction and temporal joins.
+
+### Incremental Gold Maintenance
+
+Full reporting recomputation becomes increasingly expensive as historical data grows.
+
+Delta Change Data Feed was introduced to identify affected sales and reporting groups, with native checkpoints maintaining processing progress.
+
+### Missing Dimension References
+
+Sales records may arrive before the required customer or product dimension records.
+
+Pending sales processing preserves unresolved transactions and allows them to be reconsidered when relevant dimension data becomes available.
+
+### Database Migration Permissions
+
+During DEV deployment, incremental Gold migration encountered an external location permission failure.
+
+The execution identity and required Unity Catalog privilege were identified, the permission was corrected and the failed deployment was retried.
+
+Both the failed and successful migration attempts were retained in the migration history.
+
+A subsequent PROD migration execution confirmed that previously successful migrations were skipped.
+
+### Processing Reliability
+
+Streaming retries can re-execute a micro-batch after a partial failure.
+
+Deterministic business keys, event deduplication, Delta MERGE operations and durable checkpoints are used to support replay-safe synchronization.
+
+Individual Delta table operations are transactional, while multi-table consistency is maintained through retryable processing and reconciliation.
+
+## Project Results
+
+The platform was successfully deployed, executed and validated in both DEV and PROD environments.
+
+### Environment Validation
+
+| Verification | DEV | PROD |
+|---|---|---|
+| Application Deployment | Passed | Passed |
+| Database Migrations | Passed | Passed |
+| Ingestion | Passed | Passed |
+| Transformation | Passed | Passed |
+| Aggregation | Passed | Passed |
+| Standard Validation | Passed | Passed |
+| Post-Run Reconciliation | 15/15 | 15/15 |
+| Reconciliation Violations | 0 | 0 |
+
+### PROD Pipeline Validation
+
+![PROD Pipeline Validation](docs/screenshots/157_PROD_Pipeline_Validation_Success.png)
+
+### Data Reconciliation
+
+Post-run reconciliation verifies sales coverage, business key integrity, historical dimension consistency and Gold reporting totals.
+
+All 15 reconciliation checks passed with zero reported violations in both environments.
+
+![PROD Reconciliation](docs/screenshots/159_PROD_Reconciliation_Success.png)
+
+### Incremental Gold Execution
+
+Delta table history confirms successful MERGE operations following the activation of Change Data Feed.
+
+Existing table history was preserved during the transition to incremental Gold processing.
+
+![Incremental Gold MERGE History](docs/screenshots/160_PROD_Incremental_Gold_Merge_History.png)
 
 ## Repository Structure
 
 ```text
 .
-├── .github/workflows/       # CI/CD and environment deployments
-├── contracts/               # Versioned data contracts
-├── docs/                    # Architecture, operations and validation
-├── notebooks/               # Pipeline notebooks and test data generation
-├── pipeline/                # Job and database deployment orchestration
+├── .github/
+│   └── workflows/
+│       ├── ci.yml
+│       └── deploy.yml
+├── contracts/
+│   ├── active.yaml
+│   ├── customers/
+│   ├── products/
+│   └── sales/
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── VALIDATION.md
+│   ├── OPERATIONS.md
+│   └── screenshots/
+├── notebooks/
+├── pipeline/
+│   ├── database_deployment.yml
+│   └── job.yml
 ├── sql/
-│   ├── ddl/                 # Database initialization
-│   ├── migrations/          # Versioned database migrations
-│   └── queries/             # Operational monitoring
+│   ├── ddl/
+│   ├── migrations/
+│   └── queries/
 ├── src/
-│   ├── entrypoints/         # Application task entry points
-│   ├── audit.py             # Operational auditing
-│   ├── autoloader.py        # Incremental ingestion and transformation
-│   ├── config.py            # Environment configuration
-│   ├── control.py           # Pipeline control
-│   ├── data_contracts.py    # Data contract validation
-│   ├── data_quality.py      # Metadata-driven data quality
-│   ├── generator.py         # Synthetic retail data generation
-│   ├── gold.py              # Gold reporting and aggregation
-│   ├── incremental.py       # Incremental event and CDF processing
-│   ├── migrations.py        # Database migration framework
-│   ├── quality.py           # Validation and reconciliation
-│   └── scd.py               # Current and historical dimensions
-├── tests/                   # Automated and manual validation
-├── databricks.yml           # Databricks Asset Bundle configuration
-├── pyproject.toml           # Project configuration
-├── setup.py                 # Python packaging
-├── requirements-dev.txt    # Development dependencies
+│   ├── entrypoints/
+│   ├── audit.py
+│   ├── autoloader.py
+│   ├── config.py
+│   ├── control.py
+│   ├── data_contracts.py
+│   ├── data_quality.py
+│   ├── generator.py
+│   ├── gold.py
+│   ├── incremental.py
+│   ├── migrations.py
+│   ├── quality.py
+│   ├── sample.py
+│   └── scd.py
+├── tests/
+├── databricks.yml
+├── pyproject.toml
+├── requirements-dev.txt
+├── setup.py
 └── README.md
 ```
 
-## CI/CD
+## Getting Started
 
-CI checks Python lint, contracts, tests, wheel packaging, installed entry points and packaged SQL resources. Deployment retrieves the validated wheel, validates the DEV bundle, applies required database migrations and executes the DEV pipeline. PROD promotion checks release freshness and artifact consistency, validates and deploys the PROD bundle and applies migrations after approval. The PROD pipeline is run separately under controlled execution.
+### Prerequisites
 
-## Verified release results
+- Python environment compatible with the project dependencies.
+- Azure subscription and configured storage resources.
+- Azure Databricks workspace with Unity Catalog.
+- Databricks CLI.
+- Authorized deployment identity.
+- Git.
 
-| Check | DEV | PROD |
-|---|---|---|
-| Deployment and database migrations | Passed | Passed |
-| Four-stage pipeline | Passed | Passed |
-| Post-run reconciliation | 15/15 passed | 15/15 passed |
-| Reconciliation violations | 0 | 0 |
+### Clone the Repository
 
-On 18 December 2026, the first PROD pipeline execution after the CDF release completed successfully. Sales summary history retained earlier versions and recorded three MERGE operations after CDF enablement. A subsequent database deployment skipped all five previously applied migrations. Optional Parquet publication was skipped as configured.
+```bash
+git clone https://github.com/KowsiMtech/Retail_Project-Azure-Databricks.git
+cd Retail_Project-Azure-Databricks
+```
 
-Subsequent checkpoint reuse and changed-record-only processing remain to be verified on a planned later run. No performance or cost improvement is claimed. This is an independent portfolio project using production-oriented practices, not a commercial production workload.
-
-## Local verification
-
-From the repository root in a supported Python environment:
+### Install Development Dependencies
 
 ```bash
 python -m pip install -r requirements-dev.txt
 python -m pip install -e '.[contracts]'
+```
+
+### Run Code Quality Checks
+
+```bash
 ruff check .
+```
+
+### Run Automated Tests
+
+```bash
 python -m pytest -q
+```
+
+### Build the Application Package
+
+```bash
 python -m build
 ```
 
-Use the CI workflow as the authoritative reference for the full artifact validation sequence and required runtime dependencies. Configure environment-specific bundle variables and authorized identities before deploying; never commit credentials.
+### Validate the Databricks Bundle
+
+```bash
+databricks bundle validate -t dev
+```
+
+Environment-specific variables, storage paths and deployment permissions must be configured before deployment.
+
+The GitHub Actions workflows provide the complete automated build and deployment sequence.
+
+## Future Improvements
+
+- Verify checkpoint reuse during subsequent controlled incremental executions.
+- Benchmark incremental processing against full recomputation using representative data volumes.
+- Evaluate compute sizing and cost optimization under larger workloads.
+- Extend operational monitoring with automated alerting.
+- Expand recovery testing and operational acceptance scenarios.
 
 ## Documentation
 
-- [Architecture and design](docs/ARCHITECTURE.md)
-- [Validation and release acceptance](docs/VALIDATION.md)
-- [Operations and recovery](docs/OPERATIONS.md)
+Detailed implementation and operational documentation is available below.
+
+| Document | Description |
+|---|---|
+| [Architecture](docs/ARCHITECTURE.md) | System design, processing patterns and engineering decisions |
+| [Validation](docs/VALIDATION.md) | Testing strategy, reconciliation and implementation evidence |
+| [Operations](docs/OPERATIONS.md) | Deployment, monitoring, troubleshooting and recovery |
+
+## Author
+
+**Kowsalya Gopinathan**
+
+Independent Data Engineering Portfolio Project
+
+Azure Databricks · PySpark · Python · SQL · Delta Lake · Azure Data Engineering
